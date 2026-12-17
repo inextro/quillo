@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.5.0
+
+- New: Every shortcut can be changed. **Settings → Reader** is now **Settings → Shortcuts**, with the reader
+  shortcuts on the left and the library and tab shortcuts (Open PDF, Close Tab, Copy BibTeX, Library, Next Tab and
+  more) on the right. Under **While Held** you can also change the keys you hold down to erase (`Space`), translate
+  (`T`) and select without highlighting (`C`). Only the standard macOS shortcuts, such as Copy and Quit, stay fixed.
+- Changed: Eraser mode turns on and off with `⇧⌘E` only. `Esc` no longer turns it off.
+- Changed: Clicking the color you already picked keeps that color. To change a preset color, right-click it and
+  choose **Change Color…**.
+- Changed: Clicking a tab with the middle mouse button (wheel click) no longer closes it.
+- Fixed: Shortcuts recorded while the Korean input source was on were saved as Hangul and did not work. They are now
+  saved as the key's letter.
+
 ## 1.4.0
 
 - New: Recently Deleted. Deleted papers no longer disappear at once. They move, with their PDFs, to
