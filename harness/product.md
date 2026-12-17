@@ -14,7 +14,7 @@ Zotero를 대체하는 Mac용 논문 서재와 내장 PDF 리더. 크롬에서 �
 ## 정민의 사용 환경
 
 - Mac 한 대(MacBook)만 쓴다. 기기 간 서재 동기화는 필요 없다. 그 Mac이 고장 나도 백업으로 서재를 되살릴 수 있어야 한다. [결정]
-- PDF는 Google Drive의 workspace 폴더(지금 `My Drive/zotero`)에 둔다. 원본 PDF는 `archive`, 프로젝트 폴더에는 인용용 참조만. [결정]
+- PDF는 Google Drive의 workspace 폴더(지금 `My Drive/quillo`)에 둔다. 원본 PDF는 `archive`, 프로젝트 폴더에는 인용용 참조만. [결정]
 - iPad에서는 PDF Expert로 같은 PDF를 읽는다. 형광펜은 PDF 안의 표준 주석이라 양쪽에서 보인다. [결정]
 - Claude는 Team plan을 쓴다. Claude 패널은 API 키 없이 이 Mac의 Claude Code로 돈다. [결정]
 - 작은 글자를 읽기 어려워한다. 새 UI는 15pt 안팎, 여백 넉넉하게. [결정]
