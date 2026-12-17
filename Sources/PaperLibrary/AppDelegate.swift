@@ -254,16 +254,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let file = submenu(of: main, title: "File")
         reader.addOpenItems(to: file)
         file.addItem(.separator())
-        file.addItem(withTitle: "Add by Identifier…", action: #selector(addByIdentifier(_:)), keyEquivalent: "N").target = self
+        bind(file.addItem(withTitle: "Add by Identifier…", action: #selector(addByIdentifier(_:)), keyEquivalent: ""), .addByIdentifier)
         file.addItem(withTitle: "Check Library with DBLP…", action: #selector(checkLibraryWithDBLP(_:)), keyEquivalent: "").target = self
         file.addItem(.separator())
-        file.addItem(withTitle: "Import from Zotero…", action: #selector(importFromZotero(_:)), keyEquivalent: "I").target = self
+        bind(file.addItem(withTitle: "Import from Zotero…", action: #selector(importFromZotero(_:)), keyEquivalent: ""), .importFromZotero)
         file.addItem(withTitle: "Change PDF Folder…", action: #selector(changeFolder(_:)), keyEquivalent: "").target = self
         file.addItem(withTitle: "Restore Library from Backup…", action: #selector(restoreFromBackup(_:)), keyEquivalent: "").target = self
         file.addItem(.separator())
         // ⌘W는 PDF 탭을 닫는다(서재 칸에서는 창을 닫는다). 창을 닫아도 탭은 그대로 남는다.
-        file.addItem(withTitle: "Close Tab", action: #selector(TabbedWindowController.closeTab(_:)), keyEquivalent: "w")
-        file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "W")
+        bind(file.addItem(withTitle: "Close Tab", action: #selector(TabbedWindowController.closeTab(_:)), keyEquivalent: ""),
+             .closeTab, target: false)
+        bind(file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: ""),
+             .closeWindow, target: false)
         file.addItem(withTitle: "Save", action: #selector(NSDocument.save(_:)), keyEquivalent: "s")
 
         let edit = submenu(of: main, title: "Edit")
@@ -273,14 +275,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Copy Citation", action: #selector(LibraryView.copyCitation(_:)), keyEquivalent: "C")
-        edit.addItem(withTitle: "Copy BibTeX", action: #selector(LibraryView.copyBibTeX(_:)), keyEquivalent: "B")
-        let abbreviated = edit.addItem(withTitle: "Copy BibTeX with Journal Abbreviations",
-                                       action: #selector(LibraryView.copyAbbreviatedBibTeX(_:)), keyEquivalent: "B")
-        abbreviated.keyEquivalentModifierMask = [.command, .option]
-        abbreviated.isAlternate = true
+        bind(edit.addItem(withTitle: "Copy Citation", action: #selector(LibraryView.copyCitation(_:)), keyEquivalent: ""),
+             .copyCitation, target: false)
+        bind(edit.addItem(withTitle: "Copy BibTeX", action: #selector(LibraryView.copyBibTeX(_:)), keyEquivalent: ""),
+             .copyBibTeX, target: false)
+        // 기본 키(⌥⇧⌘B)일 때는 ⌥를 누르면 Copy BibTeX 자리에 바뀌어 보인다(ReaderMenus.applyShortcuts).
+        bind(edit.addItem(withTitle: "Copy BibTeX with Journal Abbreviations",
+                          action: #selector(LibraryView.copyAbbreviatedBibTeX(_:)), keyEquivalent: ""),
+             .copyAbbreviatedBibTeX, target: false)
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        edit.addItem(withTitle: "Delete…", action: #selector(LibraryView.deletePapers(_:)), keyEquivalent: "\u{8}")
+        bind(edit.addItem(withTitle: "Delete…", action: #selector(LibraryView.deletePapers(_:)), keyEquivalent: ""),
+             .deletePapers, target: false)
         edit.addItem(.separator())
         // Find…는 서재 탭에서는 서재 검색, PDF 탭에서는 문서 검색으로 간다(둘 다 focusSearch:).
         reader.addFindItems(to: edit)
@@ -290,8 +295,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let view = submenu(of: main, title: "View")
         reader.addViewItems(to: view)
         view.addItem(.separator())
-        view.addItem(withTitle: "Show Inspector", action: #selector(LibraryPane.toggleInspector(_:)), keyEquivalent: "i")
-            .keyEquivalentModifierMask = [.command, .option]
+        bind(view.addItem(withTitle: "Show Inspector", action: #selector(LibraryPane.toggleInspector(_:)), keyEquivalent: ""),
+             .showInspector, target: false)
 
         main.addItem(withTitle: "Go", action: nil, keyEquivalent: "").submenu = reader.makeGoMenu()
 
@@ -299,16 +304,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         window.addItem(.separator())
-        window.addItem(withTitle: "Library", action: #selector(showLibrary(_:)), keyEquivalent: "l").target = self
-        window.addItem(withTitle: "Show Previous Tab", action: #selector(TabbedWindowController.selectPreviousPane(_:)), keyEquivalent: "[")
-            .keyEquivalentModifierMask = [.command, .shift]
-        window.addItem(withTitle: "Show Next Tab", action: #selector(TabbedWindowController.selectNextPane(_:)), keyEquivalent: "]")
-            .keyEquivalentModifierMask = [.command, .shift]
+        bind(window.addItem(withTitle: "Library", action: #selector(showLibrary(_:)), keyEquivalent: ""), .showLibrary)
+        bind(window.addItem(withTitle: "Show Previous Tab", action: #selector(TabbedWindowController.selectPreviousPane(_:)),
+                            keyEquivalent: ""), .previousTab, target: false)
+        bind(window.addItem(withTitle: "Show Next Tab", action: #selector(TabbedWindowController.selectNextPane(_:)),
+                            keyEquivalent: ""), .nextTab, target: false)
         window.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         NSApp.windowsMenu = window
 
         reader.applyShortcutsNow()
         return main
+    }
+
+    /// 단축키를 Settings → Shortcuts에서 바꿀 수 있는 메뉴 항목. target이 false면 응답자 체인으로 간다.
+    private func bind(_ item: NSMenuItem, _ command: Command, target: Bool = true) {
+        if target { item.target = self }
+        ReaderMenus.shared.bind(item, to: command)
     }
 
     private func submenu(of main: NSMenu, title: String) -> NSMenu {

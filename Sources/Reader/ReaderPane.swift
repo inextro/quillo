@@ -157,7 +157,6 @@ final class ReaderPane: Pane, NSToolbarDelegate, NSMenuItemValidation {
         releaseSpace()
         translateHeld = false
         askHeld = false
-        askHeld = false
     }
 
     /// 사용자가 탭을 닫았다. 다음 실행 때 다시 열 목록에서 빼고 문서를 닫는다.
@@ -317,45 +316,38 @@ final class ReaderPane: Pane, NSToolbarDelegate, NSMenuItemValidation {
         }
     }
 
-    /// 스페이스바를 누르고 있는 동안만 지우개 모드(떼면 꺼짐). 페이지를 내리는 기본 동작 대신이다.
-    /// 지우개가 이미 버튼이나 ⇧⌘E로 켜져 있으면 스페이스바는 아무것도 바꾸지 않는다. Esc는 지우개를 끈다.
-    /// T를 누르고 있는 동안 드래그하면 번역한다(형광펜은 칠하지 않음).
-    /// C를 누르고 있는 동안 드래그하면 형광펜 없이 평소처럼 고르기만 한다(고른 글은 Claude 질문에 붙는다).
+    /// 누르고 있는 키(Settings → Shortcuts에서 바꾼다. 기본은 Space·T·C).
+    /// 지우개 키(Space)를 누르고 있는 동안만 지우개 모드(떼면 꺼짐). 페이지를 내리는 기본 동작 대신이다.
+    /// 지우개가 이미 버튼이나 ⇧⌘E로 켜져 있으면 이 키는 아무것도 바꾸지 않는다. 켜 둔 지우개는 ⇧⌘E를 다시 눌러 끈다.
+    /// 번역 키(T)를 누르고 있는 동안 드래그하면 번역한다(형광펜은 칠하지 않음).
+    /// 고르기 키(C)를 누르고 있는 동안 드래그하면 형광펜 없이 평소처럼 고르기만 한다(고른 글은 Claude 질문에 붙는다).
+    /// 한글 입력 중에는 T가 "ㅅ"으로 들어오므로 글자가 아니라 키 위치(keyCode)로 본다.
     /// 검색창 등 글자 입력 중일 때는 건드리지 않는다.
     private func handleKey(_ event: NSEvent) -> Bool {
-        // 한글 입력 중에는 T 키가 "ㅅ"으로 들어오므로 글자가 아니라 키 위치(kVK_ANSI_T = 17)로 본다.
-        let isT = event.keyCode == 17
-        let isC = event.keyCode == 8    // kVK_ANSI_C(한글 입력 중에는 "ㅊ")
+        let action = ShortcutStore.shared.holdAction(for: event.keyCode)
         if event.type == .keyUp {
-            if isT, translateHeld { translateHeld = false; return true }
-            if isC, askHeld { askHeld = false; return true }
-            guard event.keyCode == 49, spaceHeld else { return false }
-            releaseSpace()
-            return true
+            switch action {
+            case .translate? where translateHeld: translateHeld = false; return true
+            case .select? where askHeld: askHeld = false; return true
+            case .erase? where spaceHeld: releaseSpace(); return true
+            default: return false
+            }
         }
-        guard !(window?.firstResponder is NSText),
+        guard let action, !(window?.firstResponder is NSText),
               event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
-        switch event.keyCode {
-        case 49:    // Space
+        switch action {
+        case .erase:
             if !event.isARepeat, !ColorStore.shared.eraserMode {
                 spaceHeld = true
                 ColorStore.shared.eraserMode = true
                 pdfView.clearSelection()
             }
-            return true
-        case _ where isT:
+        case .translate:
             if !event.isARepeat { translateHeld = true }
-            return true
-        case _ where isC:
+        case .select:
             if !event.isARepeat { askHeld = true }
-            return true
-        case 53 where ColorStore.shared.eraserMode:    // Esc
-            spaceHeld = false
-            ColorStore.shared.eraserMode = false
-            return true
-        default:
-            return false
         }
+        return true
     }
 
     private func releaseSpace() {
@@ -480,8 +472,8 @@ final class ReaderPane: Pane, NSToolbarDelegate, NSMenuItemValidation {
             ShortcutStore.shared.shortcut(for: command).map { " (\($0.display))" } ?? ""
         }
         modeButton.toolTip = "Highlight Mode: when on, dragging over text highlights it immediately" + key(.highlightMode)
-        eraserButton.toolTip = "Eraser Mode: click or rub over an annotation to remove it. Hold Space for a quick erase"
-            + key(.eraserMode)
+        let holdErase = ShortcutStore.shared.holdKey(for: .erase).map { " Hold \(KeyName.name($0)) for a quick erase" } ?? ""
+        eraserButton.toolTip = "Eraser Mode: click or rub over an annotation to remove it." + holdErase + key(.eraserMode)
     }
 
     // MARK: 번역

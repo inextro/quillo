@@ -29,7 +29,7 @@ public final class PMDocumentController: NSDocumentController {
 }
 
 /// 앱을 다시 열 때 이어 볼 파일과 파일마다 마지막으로 보던 페이지.
-/// 창을 직접 닫으면(⌘W, 닫기 버튼) 목록에서 빼고, 앱을 끄면서 닫히는 창은 남긴다.
+/// PDF 탭을 직접 닫으면(⌘W, 탭의 닫기 버튼) 목록에서 빼고, 창을 닫거나 앱을 끌 때는 남긴다.
 public enum Session {
     private static let filesKey = "openFiles", pagesKey = "lastPages"
     private static var defaults: UserDefaults { .standard }
@@ -78,7 +78,7 @@ public final class ReaderMenus: NSObject {
 
     /// File 메뉴: Open PDF…, Open Recent.
     public func addOpenItems(to file: NSMenu) {
-        file.addItem(withTitle: "Open PDF…", action: #selector(NSDocumentController.openDocument(_:)), keyEquivalent: "o")
+        add(file, "Open PDF…", #selector(NSDocumentController.openDocument(_:)), .openPDF)
         let recentItem = file.addItem(withTitle: "Open Recent", action: nil, keyEquivalent: "")
         let recent = NSMenu(title: "Open Recent")
         // AppKit이 이 메뉴를 최근 문서 목록으로 채우게 하는 비공개 표식. 없으면 그냥 빈 메뉴로 남는다.
@@ -146,6 +146,11 @@ public final class ReaderMenus: NSObject {
         colorItems.forEach(highlightMenu.addItem)
     }
 
+    /// Quillo가 만든 메뉴 항목(서재·탭)을 바꿀 수 있는 명령에 묶는다. 키는 applyShortcuts가 넣는다.
+    public func bind(_ item: NSMenuItem, to command: Command) {
+        commandItems[command] = item
+    }
+
     /// 단축키를 바꿀 수 있는 메뉴 항목을 만든다. 키는 applyShortcuts가 넣는다.
     private func add(_ menu: NSMenu, _ title: String, _ action: Selector, _ command: Command) {
         commandItems[command] = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
@@ -153,6 +158,13 @@ public final class ReaderMenus: NSObject {
 
     @objc private func applyShortcuts() {
         for (command, item) in commandItems { ShortcutStore.shared.apply(command, to: item) }
+        // 약어 BibTeX는 Copy BibTeX에 ⌥를 더한 키일 때만 ⌥를 누르면 바뀌어 보이는 대체 항목으로 둔다.
+        // 키를 따로 바꾸면 메뉴에 따로 보인다.
+        if let base = commandItems[.copyBibTeX], let abbreviated = commandItems[.copyAbbreviatedBibTeX] {
+            abbreviated.isAlternate = !base.keyEquivalent.isEmpty
+                && abbreviated.keyEquivalent == base.keyEquivalent
+                && abbreviated.keyEquivalentModifierMask == base.keyEquivalentModifierMask.union(.option)
+        }
         rebuildColorItems()
     }
 

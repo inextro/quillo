@@ -2,7 +2,8 @@ import AppKit
 import PaperMarkCore
 
 /// 툴바의 색 고르기: 프리셋 동그라미들 + 프리셋 추가 버튼.
-/// 선택된 동그라미를 한 번 더 누르면 색상 패널이 열리고, 고른 색으로 그 프리셋 칸을 바꾼다(PDF Expert 방식).
+/// 동그라미를 누르면 그 색을 고른다(이미 고른 색이면 그대로). 색을 바꾸려면 우클릭 Change Color…로
+/// 색상 패널을 열고, 고른 색으로 그 프리셋 칸을 바꾼다.
 final class PaletteView: NSStackView {
     private let swatches = NSStackView()
     private let addButton = NSButton(image: NSImage(systemSymbolName: "plus", accessibilityDescription: "Add a Preset")!,
@@ -58,9 +59,9 @@ final class PaletteView: NSStackView {
         let store = ColorStore.shared
         swatches.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (i, hex) in store.presets.enumerated() {
-            swatches.addArrangedSubview(SwatchView(hex: hex, selected: hex == store.currentHex, index: i) { [weak self] in
-                self?.swatchClicked($0)
-            })
+            swatches.addArrangedSubview(SwatchView(hex: hex, selected: hex == store.currentHex, index: i,
+                                                   onClick: { [weak self] in self?.swatchClicked($0) },
+                                                   onEdit: { [weak self] in self?.editPreset($0) }))
         }
         followCurrentColor()
     }
@@ -73,11 +74,15 @@ final class PaletteView: NSStackView {
     private func swatchClicked(_ index: Int) {
         let store = ColorStore.shared
         guard store.presets.indices.contains(index) else { return }
-        if store.presets[index] == store.currentHex {
-            openPanel(.slot(index))
-        } else {
-            store.currentHex = store.presets[index]
-        }
+        store.currentHex = store.presets[index]
+    }
+
+    /// 우클릭 Change Color…: 그 칸을 고르고 색상 패널을 연다.
+    private func editPreset(_ index: Int) {
+        let store = ColorStore.shared
+        guard store.presets.indices.contains(index) else { return }
+        store.currentHex = store.presets[index]
+        openPanel(.slot(index))
     }
 
     /// ⌘1 등으로 현재 색이 바뀌면 열려 있는 패널도 그 칸을 고치도록 따라간다.
@@ -128,15 +133,17 @@ private final class SwatchView: NSView {
     private let selected: Bool
     private let index: Int
     private let onClick: (Int) -> Void
+    private let onEdit: (Int) -> Void
 
-    init(hex: String, selected: Bool, index: Int, onClick: @escaping (Int) -> Void) {
+    init(hex: String, selected: Bool, index: Int, onClick: @escaping (Int) -> Void, onEdit: @escaping (Int) -> Void) {
         self.hex = hex
         self.selected = selected
         self.index = index
         self.onClick = onClick
+        self.onEdit = onEdit
         super.init(frame: NSRect(x: 0, y: 0, width: 22, height: 22))
         let shortcut = Command.color(index).flatMap(ShortcutStore.shared.shortcut(for:)).map { " \($0.display)" } ?? ""
-        toolTip = "\(hex)\(shortcut). Click again to change this color, right-click to remove it"
+        toolTip = "\(hex)\(shortcut). Right-click to change or remove this color"
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -163,18 +170,23 @@ private final class SwatchView: NSView {
         onClick(index)
     }
 
-    private func makeMenu() -> NSMenu? {
-        guard ColorStore.shared.presets.count > 1 else { return nil }
+    private func makeMenu() -> NSMenu {
         let menu = NSMenu()
-        let item = menu.addItem(withTitle: "Remove from Presets", action: #selector(removePreset(_:)), keyEquivalent: "")
-        item.target = self
+        menu.addItem(withTitle: "Change Color…", action: #selector(editPreset(_:)), keyEquivalent: "").target = self
+        // 마지막 한 색은 빼지 않는다.
+        if ColorStore.shared.presets.count > 1 {
+            menu.addItem(withTitle: "Remove from Presets", action: #selector(removePreset(_:)), keyEquivalent: "").target = self
+        }
         return menu
     }
 
     /// 우클릭 메뉴. PaletteView의 이벤트 모니터가 부른다.
     func showMenu(_ event: NSEvent) {
-        guard let menu = makeMenu() else { NSSound.beep(); return }
-        NSMenu.popUpContextMenu(menu, with: event, for: self)
+        NSMenu.popUpContextMenu(makeMenu(), with: event, for: self)
+    }
+
+    @objc private func editPreset(_ sender: Any?) {
+        onEdit(index)
     }
 
     @objc private func removePreset(_ sender: Any?) {

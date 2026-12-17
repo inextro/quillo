@@ -115,7 +115,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         ])
         Style.enlarge(content)
 
-        // 탭: 논문 넣기, 보기(표의 열, 정보 패널 칸), 검색, 우클릭 메뉴, 리더(PDF 단축키).
+        // 탭: 논문 넣기, 보기(표의 열, 정보 패널 칸), 검색, 우클릭 메뉴, BibTeX, 단축키(리더·서재·탭).
         let tabs = NSTabViewController()
         tabs.tabStyle = .toolbar
         for (view, title, symbol) in [(content, "Adding Papers", "square.and.arrow.down"),
@@ -123,7 +123,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                                       (makeSearchTab(), "Search", "magnifyingglass"),
                                       (makeMenuTab(), "Menu", "contextualmenu.and.cursorarrow"),
                                       (BibTeXSettingsView(), "BibTeX", "text.quote"),
-                                      (ReaderSettingsView(), "Reader", "highlighter")] {
+                                      (ReaderSettingsView(), "Shortcuts", "keyboard")] {
             let controller = NSViewController()
             controller.view = view
             controller.title = title

@@ -91,6 +91,37 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--claude-previe
     exit(0)
 }
 
+// pmcheck --shortcuts-preview <png>: 설정 창의 Shortcuts 탭을 창 없이 그려 PNG로 남긴다(기본 단축키).
+if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--shortcuts-preview" {
+    _ = NSApplication.shared
+    let view = MainActor.assumeIsolated { ReaderSettingsView() }
+    view.appearance = NSAppearance(named: .aqua)
+    // 설정 창처럼 탭 컨트롤러에 넣어 화면 밖 창에서 배치한다(창 없이 배치하면 실제 창과 다르게 나온 적이 있다).
+    view.layoutSubtreeIfNeeded()
+    let controller = NSViewController()
+    controller.view = view
+    controller.preferredContentSize = view.fittingSize
+    let tabs = NSTabViewController()
+    tabs.addTabViewItem(NSTabViewItem(viewController: controller))
+    let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 100, height: 100),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentViewController = tabs
+    window.layoutIfNeeded()
+    view.layoutSubtreeIfNeeded()
+    let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+    let background = NSImage(size: view.bounds.size, flipped: false) { rect in
+        NSColor.windowBackgroundColor.setFill(); rect.fill(); return true
+    }
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    background.draw(in: view.bounds)
+    NSGraphicsContext.restoreGraphicsState()
+    view.cacheDisplay(in: view.bounds, to: rep)
+    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: CommandLine.arguments[2]))
+    print("→", CommandLine.arguments[2], view.bounds.size)
+    exit(0)
+}
+
 // pmcheck --workspace-check <workspace 폴더>: 그 폴더(예: iCloud Drive)를 임시 workspace로 써서 크롬 저장 → 맞추기 → 열기를 흉내 낸다.
 // 임시 서재 DB를 쓰고, 실제 서재·설정은 건드리지 않는다. 끝나면 만든 폴더를 지운다.
 if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--workspace-check" {
@@ -299,6 +330,16 @@ let f5 = Shortcut.normalized(characters: "\u{F708}", modifiers: [.function])!
 check(f5.isValid && f5.display == "F5", "F5 단독 허용 (\(f5.display))")
 let ctrlOptUp = Shortcut.normalized(characters: "\u{F700}", modifiers: [.control, .option, .shift])!
 check(ctrlOptUp.display == "⌃⌥⇧↑", "기능 키는 Shift 유지 (\(ctrlOptUp.display))")
+// 누르고 있는 키: 키 위치 이름, 쓸 수 없는 키
+check(KeyName.name(49) == "Space" && KeyName.name(17) == "T" && KeyName.name(8) == "C", "누르는 키 이름 Space·T·C")
+check(KeyName.name(200) == "Key 200", "모르는 키는 번호로")
+// 한글 입력 중 녹음: ⌃⌘L이 "ㅣ"로 와도 l로 저장
+let hangulL = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .command], timestamp: 0,
+                               windowNumber: 0, context: nil, characters: "ㅣ", charactersIgnoringModifiers: "ㅣ",
+                               isARepeat: false, keyCode: 37).flatMap(Shortcut.from)
+check(hangulL?.key == "l" && hangulL?.display == "⌃⌘L", "한글 입력 중 녹음 ⌃⌘ㅣ → ⌃⌘L (\(hangulL?.display ?? "nil"))")
+check(!KeyName.isUsableHoldKey(53) && !KeyName.isUsableHoldKey(51) && KeyName.isUsableHoldKey(14),
+      "누르는 키: Esc·Delete는 안 되고 E는 됨")
 let roundTrip = try JSONDecoder().decode(Shortcut.self, from: JSONEncoder().encode(shiftD))
 check(roundTrip == shiftD, "저장 후 복원")
 
@@ -2023,6 +2064,8 @@ do {
     // 가짜 claude: FAKE_MODE에 따라 견본 stream-json을 찍는다. 받은 인자와 stdin을 FAKE_LOG에 남긴다.
     try makeExecutable(fake, #"""
     #!/bin/bash
+    # ${#input}이 바이트가 아니라 글자 수를 세게 한다(C locale 셸에서 돌려도 같은 결과).
+    export LC_ALL=en_US.UTF-8
     sid=""; resume=""
     while [ $# -gt 0 ]; do
       case "$1" in --session-id) sid="$2"; shift;; --resume) resume="$2"; sid="$2"; shift;; esac

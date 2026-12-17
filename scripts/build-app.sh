@@ -41,9 +41,11 @@ if [ "$TEST" = 1 ]; then
     -c "Set :CFBundleName $NAME Test" "$APP/Contents/Info.plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $NAME Test" "$APP/Contents/Info.plist" 2>/dev/null \
     || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string $NAME Test" "$APP/Contents/Info.plist"
-  # 시험 앱이 paperlibrary:// 링크(크롬 확장이 Quillo를 켤 때 씀)와 PDF 열기를 가로채지 않게 뺀다.
+  # 시험 앱이 paperlibrary:// 링크(크롬 확장이 Quillo를 켤 때 씀)와 PDF 열기를 가로채지 않게 한다.
   /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" "$APP/Contents/Info.plist" 2>/dev/null || true
-  /usr/libexec/PlistBuddy -c "Delete :CFBundleDocumentTypes" "$APP/Contents/Info.plist" 2>/dev/null || true
+  # PDF 문서 종류는 지우지 않는다. 지우면 앱 안에서도 PDF 탭을 열지 못한다("cannot open files in the PDF document format").
+  # 순위만 None으로 낮춰 macOS가 PDF를 열 앱으로 시험 앱을 고르지 않게 한다.
+  /usr/libexec/PlistBuddy -c "Set :CFBundleDocumentTypes:0:LSHandlerRank None" "$APP/Contents/Info.plist"
 fi
 cp "$RES/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp -R Extension/Chrome "$APP/Contents/Resources/ChromeExtension"

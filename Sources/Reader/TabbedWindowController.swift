@@ -518,13 +518,6 @@ final class TabStripView: NSView {
         needsDisplay = true
     }
 
-    override func otherMouseUp(with event: NSEvent) {
-        // 가운데 버튼으로 누른 탭을 닫는다.
-        guard event.buttonNumber == 2, let index = hitTab(convert(event.locationInWindow, from: nil)), index >= 0
-        else { return super.otherMouseUp(with: event) }
-        onClose?(index)
-    }
-
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let index = hitTab(convert(event.locationInWindow, from: nil)), index >= 0 else { return nil }
         return menuForTab?(index)

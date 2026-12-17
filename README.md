@@ -57,7 +57,7 @@ standard annotations, so they show up in PDF Expert on iPad and in other PDF rea
   to select without highlighting) is sent with your question. Paste images into the question, pick the
   model and effort, and write **Instructions for Claude** that apply to every paper.
   Requires [Claude Code](https://claude.com/claude-code); conversations unused for 30 days are deleted.
-- **Customizable keyboard shortcuts** in **Settings → Reader** (`⌘,`).
+- **Customizable keyboard shortcuts** in **Settings → Shortcuts** (`⌘,`).
 - **Picks up where you left off.** Reopens the papers you had open, at the page you were reading.
 - **Saves automatically** to the original file, and every change can be undone.
 
@@ -195,7 +195,9 @@ This replaces the separate PDFRouter app and PaperMark's default-app setting.
 
 ## Keyboard shortcuts
 
-Reader shortcuts, except `Space`, `T`, and `Esc`, can be changed in **Settings → Reader** (`⌘,`).
+Shortcuts for the reader, the library, and tabs can be changed in **Settings → Shortcuts** (`⌘,`), including
+the keys you hold down (`Space`, `T`, `C`) under **While Held**. Standard macOS shortcuts such as `⌘C`, `⌘V`,
+`⌘Z`, and `⌘Q` stay as they are.
 
 | Action | Shortcut |
 |---|---|
@@ -203,7 +205,7 @@ Reader shortcuts, except `Space`, `T`, and `Esc`, can be changed in **Settings �
 | Toggle highlight mode | `⇧⌘D` |
 | Choose color 1–9 | `⌘1` – `⌘9` |
 | Erase while held | `Space` |
-| Toggle eraser mode / turn it off | `⇧⌘E` / `Esc` |
+| Turn eraser mode on or off | `⇧⌘E` |
 | Translate while dragging | hold `T` |
 | Translate the selection | `⌘T` |
 | Select without highlighting (to ask Claude) | hold `C` while dragging |
@@ -218,8 +220,8 @@ Reader shortcuts, except `Space`, `T`, and `Esc`, can be changed in **Settings �
 Mouse:
 
 - **Right-click an annotation** to translate, remove, or recolor it. Right-click a selection to translate it.
-- **Click the selected color** in the toolbar to edit it in the color panel. `+` adds a new color,
-  and right-clicking a color removes it.
+- **Click a color** in the toolbar to choose it. `+` adds a new color. Right-click a color to
+  change it in the color panel or remove it.
 
 ## Limitations
 
