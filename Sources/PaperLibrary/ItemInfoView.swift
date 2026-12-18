@@ -743,7 +743,7 @@ final class ItemInfoView: NSView, NSTextFieldDelegate {
         let missing = store.missingPDF.contains(item.id)
         let name = wrapping(url.lastPathComponent, font: Style.font)
         if missing { name.textColor = .systemOrange }
-        let open = NSButton(title: missing ? "Missing" : "Open in PaperMark", target: self, action: #selector(openPDF(_:)))
+        let open = NSButton(title: missing ? "Missing" : "Open PDF", target: self, action: #selector(openPDF(_:)))
         open.font = .systemFont(ofSize: Style.fontSize - 2)
         open.isEnabled = !missing
         open.controlSize = .regular
