@@ -744,7 +744,7 @@ final class ClaudePanel: NSViewController {
         emptyView.setViews([headline], in: .center)
     }
 
-    private func reloadMessages() {
+    private func reloadMessages(keepScroll: Bool = false) {
         cachedKey = nil
         ClaudeShared.pruneIfNeeded(store)
         let messages = store.session(for: key)?.messages ?? []
@@ -757,7 +757,7 @@ final class ClaudePanel: NSViewController {
                 m["found"] = Self.foundAnchors(in: message.text, document: document, cache: &pageText)
             }
             return m
-        })
+        }, keepScroll: keepScroll)
         streaming = false
         updateEmptyView()
         emptyView.isHidden = !messages.isEmpty || !ClaudeShared.connected
@@ -907,7 +907,8 @@ final class ClaudePanel: NSViewController {
         turn = nil
         hideActivity()
         updateSendButton()
-        reloadMessages()
+        // 답이 끝나 다시 그릴 때 읽던 자리를 옮기지 않는다.
+        reloadMessages(keepScroll: true)
     }
 
     fileprivate func previewState(status: String, draft: String) {

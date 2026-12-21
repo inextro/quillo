@@ -38,9 +38,9 @@ final class ClaudeConversationView: NSView, WKNavigationDelegate, WKScriptMessag
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// 전체를 다시 그린다.
-    func render(_ messages: [[String: Any]]) {
-        call("render", ["messages": messages])
+    /// 전체를 다시 그린다. keepScroll이면 읽던 자리를 그대로 두고, 아니면(논문을 처음 열 때) 맨 아래로 간다.
+    func render(_ messages: [[String: Any]], keepScroll: Bool = false) {
+        call("render", ["messages": messages, "keepScroll": keepScroll])
     }
 
     /// 답이 오는 동안 마지막 답을 갈아 끼운다.

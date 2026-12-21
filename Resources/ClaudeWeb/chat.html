@@ -202,28 +202,38 @@ function assistantTurn(m) {
   return turn;
 }
 
-const nearBottom = () => window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
 const toBottom = () => window.scrollTo(0, document.body.scrollHeight);
 let streamingTurn = null;
 
-// 전체를 다시 그린다. state = { messages: [...] }
+// 전체를 다시 그린다. state = { messages: [...], keepScroll }
+// keepScroll(답이 끝났을 때)이면 읽던 자리를 그대로 둔다. 아니면(논문을 열 때) 맨 아래로 가고 질문 뒤 빈칸을 없앤다.
 window.render = (state) => {
+  const y = window.scrollY;
+  if (!state.keepScroll) list.style.minHeight = "";
   list.replaceChildren(...state.messages.map((m) => m.role === "user" ? userTurn(m) : assistantTurn(m)));
   streamingTurn = null;
-  toBottom();
+  if (state.keepScroll) window.scrollTo(0, y); else toBottom();
 };
 
-// 답이 오는 동안 마지막 답을 갈아 끼운다. 맨 아래를 보고 있을 때만 따라 내려간다.
+// 답이 오는 동안 마지막 답을 갈아 끼운다. 스크롤은 건드리지 않는다(읽는 중에 내려가지 않게).
 window.stream = (text) => {
-  const follow = nearBottom();
+  const y = window.scrollY;
   const turn = el("div", "turn");
   turn.append(answerElement(text));
   if (streamingTurn) streamingTurn.replaceWith(turn); else list.append(turn);
   streamingTurn = turn;
-  if (follow) toBottom();
+  if (window.scrollY !== y) window.scrollTo(0, y);
 };
 
-window.appendUser = (m) => { list.append(userTurn(m)); toBottom(); };
+// 보낸 질문을 화면 위쪽에 올리고, 답은 그 아래에서 차오르게 한다(Claude 앱처럼).
+// 답이 짧아도 질문을 위로 올릴 수 있게 목록 아래에 화면 높이만큼 빈칸을 둔다.
+window.appendUser = (m) => {
+  const turn = userTurn(m);
+  list.append(turn);
+  const top = turn.offsetTop - 12;
+  list.style.minHeight = `${top - list.offsetTop + window.innerHeight}px`;
+  window.scrollTo({ top, behavior: "smooth" });
+};
 
 post({ type: "ready" });
 </script>
