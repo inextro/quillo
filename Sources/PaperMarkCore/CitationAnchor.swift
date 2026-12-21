@@ -106,7 +106,7 @@ public enum CitationAnchor {
     // MARK: 문장 넓히기
 
     /// 찾은 부분을 그 문장의 처음부터 끝까지로 넓힌다. 문장 끝은 . ? ! 뒤에 빈칸·줄바꿈이 오는 곳이고,
-    /// e.g. · et al. · Fig. 같은 줄임말과 J. 같은 이니셜은 문장 끝으로 보지 않는다. 한쪽으로 400자를 넘게 넓히지 않는다.
+    /// e.g. · et al. · Fig. 같은 줄임말과 J. 같은 이니셜은 문장 끝으로 보지 않는다. 앞으로는 400자, 뒤로는 800자까지만 넓힌다(긴 문장이 다음 쪽으로 이어지면 쪽 끝까지).
     static func sentence(around found: NSRange, in ns: NSString) -> NSRange {
         let limit = 400
         func isEnd(_ i: Int) -> Bool {
@@ -124,18 +124,24 @@ public enum CitationAnchor {
             return !abbreviations.contains(word)
         }
         var end = found.location + found.length
-        let maxEnd = min(ns.length, end + limit)
+        let maxEnd = min(ns.length, end + 2 * limit)
         // 찾은 부분이 이미 문장 끝에서 끝나면 그대로.
         if !(end > 0 && isEnd(end - 1)) {
             var i = end
             while i < maxEnd, !isEnd(i) { i += 1 }
             if i < maxEnd { end = i + 1 }
+            // 쪽 끝까지 문장이 안 끝나면(다음 쪽으로 이어짐) 쪽 끝까지.
+            else if maxEnd == ns.length { end = ns.length }
         }
-        // 제목·Abstract 같은 짧은 줄(마침표 없이 끝남)을 넘어 올라가지 않는다.
+        // 제목·Abstract 같은 머리 줄을 넘어 올라가지 않는다. 머리 줄: 짧고(45자 이하), 하이픈·쉼표 같은 이어짐 표시로
+        // 끝나지 않고, 다음 줄이 대문자로 시작한다. 두 단 논문은 본문 줄도 짧아서 길이만으로는 가를 수 없다.
         func afterShortLine(_ i: Int) -> Bool {
-            guard i >= 0, let c = UnicodeScalar(ns.character(at: i)), CharacterSet.newlines.contains(c) else { return false }
-            let line = ns.lineRange(for: NSRange(location: i, length: 0))
-            return line.length <= 45
+            guard i >= 0, i + 1 < ns.length, let c = UnicodeScalar(ns.character(at: i)), CharacterSet.newlines.contains(c),
+                  let next = UnicodeScalar(ns.character(at: i + 1)), CharacterSet.uppercaseLetters.contains(next) else { return false }
+            let line = ns.substring(with: ns.lineRange(for: NSRange(location: i, length: 0)))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard line.count <= 45, let last = line.last else { return false }
+            return !"-‐,;:(".contains(last)
         }
         var start = found.location
         let minStart = max(0, start - limit)

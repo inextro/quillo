@@ -372,6 +372,16 @@ check(found("Prior work Kim et al … It is slow") == "Prior work (Kim et al. 20
 let citeAnswer = "기여 (p.3)[[Q: we label unexpected satisfaction]], 표 (p.7)[[Table 1]], 종합 (p.2), 범위 (pp.4–5)[[Q: a … b]]"
 check(CitationAnchor.anchors(in: citeAnswer).map { "\($0.page)|\($0.quote)" } == ["3|we label unexpected satisfaction", "7|Table 1", "4|a … b"],
       "근거: 답에서 쪽 인용과 숨은 근거 뽑기 (화면 규칙과 같게)")
+// 두 단 논문: 짧은 본문 줄 "…automatic tax-"를 머리 줄로 보지 않는다(TaxoAdapt 초록에서 Furthermore가 빠졌던 일).
+let twoColumn = "Abstract\nThe rapid evolution of scientific fields intro-\nduces challenges. While expert-curated\ntaxonomies have traditionally addressed this\nneed, the process is time-consuming and ex-\npensive. Furthermore, recent automatic tax-\nonomy construction methods either (1) over-\nrely on a specific corpus, sacrificing general-\nizability, or (2) depend heavily on the general\nknowledge of large language models (LLMs)\ncontained within their pre-training datasets.\nAdditionally, these approaches fail to account"
+let twoColumnFound = CitationAnchor.range(of: "overrely on a specific corpus, sacrificing generalizability", in: twoColumn)
+    .map { (twoColumn as NSString).substring(with: $0) }
+check(twoColumnFound?.hasPrefix("Furthermore, recent automatic tax-") == true && twoColumnFound?.hasSuffix("pre-training datasets.") == true,
+      "근거: 두 단 논문의 짧은 본문 줄에서 멈추지 않는다 (\(twoColumnFound?.prefix(40) ?? "nil"))")
+let headed = CitationAnchor.range(of: "evolution of scientific fields", in: twoColumn).map { (twoColumn as NSString).substring(with: $0) }
+check(headed?.hasPrefix("The rapid evolution") == true, "근거: Abstract 머리 줄 위로는 올라가지 않는다 (\(headed?.prefix(30) ?? "nil"))")
+let pageEnd = CitationAnchor.range(of: "these approaches fail to account", in: twoColumn).map { (twoColumn as NSString).substring(with: $0) }
+check(pageEnd == "Additionally, these approaches fail to account", "근거: 다음 쪽으로 이어지는 문장은 쪽 끝까지")
 check(found("a sentence that is not on this page at all") == nil && found("Figure 9") == nil && found("gain") == nil,
       "근거: 없거나 너무 짧으면 찾지 않는다")
 // 한글 입력 중 녹음: ⌃⌘L이 "ㅣ"로 와도 l로 저장
