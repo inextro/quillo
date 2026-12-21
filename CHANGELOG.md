@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.6.0
+
+- New: In the Claude panel, clicking a page citation such as **(p.4)** jumps to the sentence Claude used as evidence
+  and selects it in blue (the selection is not saved to the PDF). When the sentence runs onto the next page, the part
+  on the next page is selected too, and page numbers, headers and footers are left out. Citations of figures, tables
+  and equations go to their caption or equation. Claude now cites a page only when it can point to the words there;
+  a citation Quillo can't find in the PDF is shown dimmed.
+- New: Drag a collection in the sidebar onto another collection to move it inside, or to the top of the list to make
+  it a top-level collection. Its folder in the workspace moves with it.
+- Changed: While Claude is answering, the panel no longer scrolls down by itself, so you can keep reading. Your
+  question moves to the top when you send it.
+- Changed: The info panel's **Open in PaperMark** button is now **Open PDF**.
+
 ## 1.5.0
 
 - New: Every shortcut can be changed. **Settings → Reader** is now **Settings → Shortcuts**, with the reader
