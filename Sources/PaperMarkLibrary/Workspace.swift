@@ -26,12 +26,14 @@ public struct Workspace {
         case nameTaken(String)
         case scanFailed(String)
         case trashFailed([String], String)
+        case intoItself(String)
 
         public var errorDescription: String? {
             switch self {
             case .missingRoot(let url): "The workspace folder is not available: \(url.path)"
             case .invalidName(let name): "“\(name)” cannot be used as a collection name."
             case .nameTaken(let name): "A collection or folder named “\(name)” already exists here."
+            case .intoItself(let name): "“\(name)” can’t be moved into itself or one of its own collections."
             case .scanFailed(let message): "The workspace folder could not be read: \(message)"
             case .trashFailed(let names, let reason):
                 (names.count == 1 ? "“\(names[0])” couldn’t be moved to the Trash, so its paper was kept in the library."
@@ -158,6 +160,61 @@ public struct Workspace {
             try? fm.moveItem(at: url(new), to: url(old))
             throw error
         }
+    }
+
+    /// 컬렉션을 다른 부모(nil이면 최상위) 아래로 옮긴다. 폴더를 통째로 옮기고 그 안의 PDF 경로를 고친다.
+    /// 자기 자신이나 자기 하위로는 옮기지 않는다. 같은 이름이 있으면 nameTaken. 폴더를 못 옮기면 DB도 그대로다.
+    public func moveCollection(_ id: Int64, to parent: Int64?) throws {
+        guard isDirectory(root) else { throw Failure.missingRoot(root) }
+        let collections = try library.collections()
+        guard let moving = collections.first(where: { $0.id == id }), moving.parentID != parent else { return }
+        let paths = Self.paths(of: collections)
+        guard let old = paths[id] else { return }
+        if let parent {
+            guard let parentPath = paths[parent] else { return }
+            if parent == id || Self.key(parentPath).hasPrefix(Self.key(old) + "/") { throw Failure.intoItself(moving.name) }
+        }
+        let name = old.split(separator: "/").last.map(String.init) ?? old
+        let new = parent.flatMap { paths[$0] }.map { $0 + "/" + name } ?? name
+        if paths.values.contains(where: { Self.key($0) == Self.key(new) }) || fm.fileExists(atPath: url(new).path) {
+            throw Failure.nameTaken(name)
+        }
+        if isDirectory(url(old)) {
+            try fm.moveItem(at: url(old), to: url(new))
+        } else {
+            try fm.createDirectory(at: url(new), withIntermediateDirectories: true)
+        }
+        do {
+            try library.db.transaction {
+                try library.setCollection(id, name: moving.name, parent: .some(parent))
+                try library.replacePathPrefix(old, with: new)
+            }
+        } catch {
+            try? fm.moveItem(at: url(new), to: url(old))
+            throw error
+        }
+    }
+
+    /// 사이드바에서 컬렉션을 끌어 놓을 때 할 일.
+    public enum Drop: Equatable { case none, reorder, move(parent: Int64?) }
+
+    /// `target`이 nil이면 Collections 머리글(최상위). `onItem`이면 그 줄 위에, 아니면 그 줄의 하위 줄 사이에 놓는다.
+    /// 부모가 같으면 순서 바꾸기(Custom 정렬일 때만), 다르면 옮기기. 자기 자신·자기 하위에는 놓지 않는다.
+    public static func drop(moving id: Int64, onto target: Int64?, onItem: Bool,
+                            collections: [LibraryCollection], customOrder: Bool) -> Drop {
+        let parentOf = Dictionary(collections.map { ($0.id, $0.parentID) }, uniquingKeysWith: { a, _ in a })
+        guard let current = parentOf[id] else { return .none }
+        if let target {
+            var walk: Int64? = target
+            var steps = 0
+            while let node = walk, steps < 64 {
+                if node == id { return .none }
+                walk = parentOf[node] ?? nil
+                steps += 1
+            }
+        }
+        if target == current { return onItem || !customOrder ? .none : .reorder }
+        return .move(parent: target)
     }
 
     /// 지울 때 확인 창에 보일 수: 폴더 안의 PDF 파일과, 원본 자리가 그 안이라 함께 지워질 논문.

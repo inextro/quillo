@@ -523,10 +523,10 @@ final class LibrarySidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         if let window { alert.beginSheetModal(for: window, completionHandler: run) } else { run(alert.runModal()) }
     }
 
-    // MARK: 끌어 놓기: 표의 논문을 컬렉션(또는 Unfiled)에, Custom 순서에서는 컬렉션을 형제 사이로
+    // MARK: 끌어 놓기: 표의 논문을 컬렉션(또는 Unfiled)에, 컬렉션을 다른 컬렉션 아래·최상위로(Custom 순서에서는 형제 사이로도)
 
     func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
-        guard Settings.collectionSort == .custom, let id = (item as? LibraryNode)?.collectionID else { return nil }
+        guard let id = (item as? LibraryNode)?.collectionID else { return nil }
         let writer = NSPasteboardItem()
         writer.setString(String(id), forType: .libraryCollection)
         return writer
@@ -537,11 +537,15 @@ final class LibrarySidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         return find(.collection(id))
     }
 
-    /// 컬렉션 순서 바꾸기: 같은 부모 안에서 줄 사이에만 놓는다(부모 바꾸기는 아직 없다).
-    private func validateReorder(_ dragged: LibraryNode, onto item: Any?, at index: Int) -> NSDragOperation {
-        guard index != NSOutlineViewDropOnItemIndex, let item = item as? LibraryNode,
-              outline.parent(forItem: dragged) as? LibraryNode === item else { return [] }
-        return .move
+    /// 컬렉션을 놓을 곳에 따라 할 일. Collections 머리글이면 최상위, 컬렉션 줄이면 그 컬렉션.
+    private func collectionDrop(_ dragged: LibraryNode, onto item: Any?, at index: Int) -> Workspace.Drop {
+        guard let id = dragged.collectionID, let node = item as? LibraryNode else { return .none }
+        let target: Int64?
+        if let collection = node.collectionID { target = collection }
+        else if node.isGroup, node.title == "Collections" { target = nil }
+        else { return .none }
+        return Workspace.drop(moving: id, onto: target, onItem: index == NSOutlineViewDropOnItemIndex,
+                              collections: LibraryStore.shared.collections, customOrder: Settings.collectionSort == .custom)
     }
 
     private func acceptReorder(_ dragged: LibraryNode, onto parent: LibraryNode, at index: Int) {
@@ -556,7 +560,7 @@ final class LibrarySidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
                      proposedChildIndex index: Int) -> NSDragOperation {
-        if let dragged = draggedCollection(info) { return validateReorder(dragged, onto: item, at: index) }
+        if let dragged = draggedCollection(info) { return collectionDrop(dragged, onto: item, at: index) == .none ? [] : .move }
         guard let node = item as? LibraryNode, index == NSOutlineViewDropOnItemIndex else { return [] }
         switch node.filter {
         case .collection?:
@@ -569,8 +573,24 @@ final class LibrarySidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
         guard let node = item as? LibraryNode else { return false }
-        if let dragged = draggedCollection(info) {
-            acceptReorder(dragged, onto: node, at: index)
+        if let dragged = draggedCollection(info), let id = dragged.collectionID {
+            switch collectionDrop(dragged, onto: node, at: index) {
+            case .none: return false
+            case .reorder: acceptReorder(dragged, onto: node, at: index)
+            case .move(let parent):
+                // 옮긴 곳을 펼쳐 둔다(옮기면 바로 다시 그리므로 먼저 적는다).
+                if parent != nil {
+                    var collapsed = Set(UserDefaults.standard.stringArray(forKey: Self.collapsedKey) ?? [])
+                    collapsed.remove(collapseID(node))
+                    UserDefaults.standard.set(Array(collapsed), forKey: Self.collapsedKey)
+                }
+                do {
+                    try LibraryStore.shared.moveCollection(id, to: parent)
+                } catch {
+                    LibraryStore.shared.presentError(error, in: window)
+                    return false
+                }
+            }
             return true
         }
         let ids = (info.draggingPasteboard.pasteboardItems ?? []).compactMap { $0.string(forType: .libraryItem).flatMap(Int64.init) }

@@ -143,6 +143,13 @@ extension LibraryStore {
         didModify()
     }
 
+    /// 컬렉션을 다른 컬렉션 아래(nil이면 최상위)로 옮긴다. 되돌리기는 없다(다시 끌면 된다).
+    func moveCollection(_ id: Int64, to parent: Int64?) throws {
+        guard let workspace else { return }
+        try workspace.moveCollection(id, to: parent)
+        didModify()
+    }
+
     /// 컬렉션을 지운다. 그 안의 논문은 서재 휴지통(Recently Deleted)으로 간다. ⌘Z로 컬렉션과 논문을 함께 되살린다.
     func deleteCollection(_ id: Int64) throws {
         guard let workspace else { return }

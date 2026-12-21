@@ -1276,6 +1276,36 @@ try ws.addReferences([a], to: proj)
     do { try ws.createCollection("agent", parent: nil) } catch Workspace.Failure.nameTaken { taken = true }
     check(taken && fm.fileExists(atPath: wsRoot.appendingPathComponent("Agent").path), "컬렉션 만들기, 같은 이름 막기")
 
+    // 사이드바에서 컬렉션 옮기기: 하위로, 최상위로, 자기 하위 거부, 같은 이름 막기.
+    let agentC = try wsLib.collections().first { $0.name == "Agent" }!.id
+    try ws.moveCollection(mainC, to: agentC)
+    check(try paths()[mainC] == "Agent/Main2" && paths()[proj] == "Agent/Main2/Proj" && entry(a).attachments == ["Agent/Main2/A.pdf"]
+          && fm.fileExists(atPath: wsRoot.appendingPathComponent("Agent/Main2/A.pdf").path)
+          && !fm.fileExists(atPath: wsRoot.appendingPathComponent("Main2").path), "컬렉션을 하위로 옮기기: 폴더와 PDF 경로")
+    var intoItself = false
+    do { try ws.moveCollection(agentC, to: proj) } catch Workspace.Failure.intoItself { intoItself = true }
+    check(try intoItself && paths()[agentC] == "Agent", "자기 하위로는 옮기지 않는다")
+    try ws.moveCollection(mainC, to: nil)
+    check(try paths()[mainC] == "Main2" && paths()[proj] == "Main2/Proj" && entry(a).attachments == ["Main2/A.pdf"]
+          && fm.fileExists(atPath: wsRoot.appendingPathComponent("Main2/Proj").path), "컬렉션을 최상위로 옮기기")
+    try fm.createDirectory(at: wsRoot.appendingPathComponent("Agent/Proj"), withIntermediateDirectories: true)
+    var clash = false
+    do { try ws.moveCollection(proj, to: agentC) } catch Workspace.Failure.nameTaken { clash = true }
+    check(try clash && paths()[proj] == "Main2/Proj" && fm.fileExists(atPath: wsRoot.appendingPathComponent("Main2/Proj").path),
+          "옮길 곳에 같은 이름이 있으면 아무것도 바꾸지 않는다")
+    try fm.removeItem(at: wsRoot.appendingPathComponent("Agent/Proj"))
+    // 끌어 놓기 규칙: 부모가 같으면 순서(Custom만), 다르면 옮기기, 자기 자신·하위에는 놓지 않는다.
+    let cs = try wsLib.collections()
+    check(Workspace.drop(moving: proj, onto: agentC, onItem: true, collections: cs, customOrder: false) == .move(parent: agentC)
+          && Workspace.drop(moving: proj, onto: nil, onItem: false, collections: cs, customOrder: false) == .move(parent: nil)
+          && Workspace.drop(moving: proj, onto: mainC, onItem: true, collections: cs, customOrder: true) == .none
+          && Workspace.drop(moving: proj, onto: mainC, onItem: false, collections: cs, customOrder: true) == .reorder
+          && Workspace.drop(moving: proj, onto: mainC, onItem: false, collections: cs, customOrder: false) == .none
+          && Workspace.drop(moving: mainC, onto: proj, onItem: true, collections: cs, customOrder: false) == .none
+          && Workspace.drop(moving: mainC, onto: mainC, onItem: true, collections: cs, customOrder: false) == .none
+          && Workspace.drop(moving: mainC, onto: nil, onItem: false, collections: cs, customOrder: true) == .reorder,
+          "컬렉션 끌어 놓기 규칙")
+
     // Finder에서 고친 것 맞추기: 폴더 이름 바꾸기, 새 폴더, 폴더 지우기, PDF 옮기기
     try fm.moveItem(at: wsRoot.appendingPathComponent("Main2"), to: wsRoot.appendingPathComponent("Projects"))
     let renamed = try ws.reconcile()
