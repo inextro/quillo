@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# push 전에 ./scripts/check.sh(빌드 + pmcheck + 확장 테스트)를 돌리고, 실패하면 push를 막는다.
+# 켜기: git config core.hooksPath scripts/git-hooks (저장소마다 한 번). 급할 때만 git push --no-verify로 건너뛴다.
+# 커밋된 내용이 아니라 지금 작업 폴더를 검사한다. 커밋하지 않은 변경이 있으면 결과가 push하는 커밋과 다를 수 있어 알린다.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+  echo "pre-push: 커밋하지 않은 변경이 있다. 검사는 작업 폴더 기준이다." >&2
+fi
+echo "pre-push: ./scripts/check.sh" >&2
+if ! ./scripts/check.sh >&2; then
+  echo "pre-push: 검사 실패, push하지 않는다." >&2
+  exit 1
+fi

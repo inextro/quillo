@@ -1,7 +1,9 @@
 # Quillo — 에이전트 지침
 
-Quillo는 Zotero를 대체하는 정민 전용 macOS 논문 서재 + 내장 PDF 리더다(AppKit, PDFKit, SwiftPM).
-범용성보다 정민 본인의 흐름을 우선한다. 사용자 문구(메뉴·버튼·README·CHANGELOG)는 영어, 코드 주석과 harness 문서는 한국어.
+Quillo는 Zotero를 대체하는 정민에게 맞춘 macOS 논문 서재 + 내장 PDF 리더다(AppKit, PDFKit, SwiftPM).
+범용성보다 정민 본인의 흐름을 우선한다.
+정민이 Zotero를 쓰며 불편했던 점을 자기에게 맞춰 고친 앱이고, 다른 2명이 GitHub 배포판을 받아 쓴다. 기능은 정민 기준으로 정하고, 배포판은 남에게도 가니 망가지지 않게 챙긴다.
+사용자 문구(메뉴·버튼·README·CHANGELOG)는 영어, 코드 주석과 harness 문서는 한국어.
 
 ## 먼저 읽을 것
 
@@ -30,7 +32,7 @@ Quillo는 Zotero를 대체하는 정민 전용 macOS 논문 서재 + 내장 PDF 
 ## 명령
 
 ```sh
-./scripts/check.sh                       # 커밋 전 점검: 빌드 + pmcheck + 확장 테스트
+./scripts/check.sh                       # 커밋 전 점검: 빌드 + pmcheck + 확장 테스트 (pre-push 훅이 push 전에 자동으로 돌린다)
 ./scripts/build-app.sh --dev             # 확인용 빌드(arm64 debug) → build/Quillo.app
 ./scripts/build-app.sh --dev --install   # 확인용 빌드를 ~/Applications에 설치
 ./scripts/build-app.sh --test            # 시험 앱 build/Quillo Test.app (데이터 PaperLibrary-Test, 실제 서재와 분리)
@@ -38,6 +40,7 @@ Quillo는 Zotero를 대체하는 정민 전용 macOS 논문 서재 + 내장 PDF 
 .build/debug/pmcheck --claude-context <pdf>    # Claude에 넘길 쪽 나누기 보기(읽기만)
 ```
 
+- pre-push 훅은 `scripts/git-hooks/pre-push`. 새로 받은 저장소에서는 `git config core.hooksPath scripts/git-hooks`로 한 번 켠다.
 - 확인용은 늘 `--dev`. universal release 빌드는 배포 때만(맥이 뜨거워진다).
 - 실행 중인 Quillo에 설치할 때: osascript로 끄기 → `--dev --install` → `open -g`로 다시 켜기.
 - 화면 동작 확인은 프로젝트 스킬 `/verify`(시험 앱을 조작해 증거를 남긴다). 아직 없거나 낡았으면 `/create-verification-skill`, `/maintain-verification-skill`. 출처는 `.claude/skills/README.md`.
