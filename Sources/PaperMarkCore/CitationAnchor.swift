@@ -17,10 +17,14 @@ public enum CitationAnchor {
     }
 
     /// 쪽 글(PDFPage.string)에서 근거의 범위(UTF-16). 못 찾으면 nil.
-    public static func range(of quote: String, in text: String) -> NSRange? {
+    public static func range(of quote: String, in text: String) -> NSRange? { match(of: quote, in: text)?.range }
+
+    /// core: Claude가 적은 단어가 맞은 곳(넓히기 전), range: 문장 처음부터 끝까지로 넓힌 곳.
+    /// 문장이 쪽 끝까지 안 끝나면 range는 쪽 글 끝까지다(쪽 번호 같은 줄은 PDF 위치로 따로 거른다).
+    public static func match(of quote: String, in text: String) -> (core: NSRange, range: NSRange)? {
         let quote = quote.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !quote.isEmpty, !text.isEmpty else { return nil }
-        if let found = findLabel(quote, in: text) { return found }
+        if let found = findLabel(quote, in: text) { return (found, found) }
         let ns = text as NSString
         let page = squash(text)
         // 여러 문장에 걸친 근거: "첫 문장 앞 몇 단어 … 마지막 문장 끝 몇 단어". 첫 문장 처음부터 마지막 문장 끝까지.
@@ -31,11 +35,32 @@ public enum CitationAnchor {
             if let tail = findWords(parts[parts.count - 1], in: page, after: head.upperBound),
                tail.upperBound - head.location <= 2000 {
                 let start = sentence(around: head, in: ns), end = sentence(around: tail, in: ns)
-                return NSRange(location: start.location, length: end.upperBound - start.location)
+                return (NSRange(location: head.location, length: tail.upperBound - head.location),
+                        NSRange(location: start.location, length: end.upperBound - start.location))
             }
-            return sentence(around: head, in: ns)
+            return (head, sentence(around: head, in: ns))
         }
-        return findWords(quote, in: page).map { sentence(around: $0, in: ns) }
+        return findWords(quote, in: page).map { ($0, sentence(around: $0, in: ns)) }
+    }
+
+    /// 넓힌 범위가 문장 끝 없이 쪽 글 끝에 닿았으면 true(문장이 다음 쪽으로 이어진다).
+    public static func runsOffPage(_ range: NSRange, in text: String) -> Bool {
+        let ns = text as NSString
+        guard range.upperBound >= ns.length else { return false }
+        var i = ns.length - 1
+        while i >= range.location, let c = UnicodeScalar(ns.character(at: i)), CharacterSet.whitespacesAndNewlines.contains(c) { i -= 1 }
+        return i >= range.location && !isSentenceEnd(i, in: ns)
+    }
+
+    /// 쪽 글에서 첫 문장이 끝나는 곳(마침표 다음 위치). 다음 쪽으로 이어진 문장의 끝을 찾을 때 쓴다.
+    public static func firstSentenceEnd(in text: String, limit: Int = 800) -> Int? {
+        let ns = text as NSString
+        var i = 0
+        while i < min(ns.length, limit) {
+            if isSentenceEnd(i, in: ns) { return i + 1 }
+            i += 1
+        }
+        return nil
     }
 
     /// 답에 있는 쪽 인용과 그 숨은 근거들. 대화 화면(chat.html의 anchorRE)과 같은 규칙.
@@ -106,23 +131,10 @@ public enum CitationAnchor {
     // MARK: 문장 넓히기
 
     /// 찾은 부분을 그 문장의 처음부터 끝까지로 넓힌다. 문장 끝은 . ? ! 뒤에 빈칸·줄바꿈이 오는 곳이고,
-    /// e.g. · et al. · Fig. 같은 줄임말과 J. 같은 이니셜은 문장 끝으로 보지 않는다. 앞으로는 400자, 뒤로는 800자까지만 넓힌다(긴 문장이 다음 쪽으로 이어지면 쪽 끝까지).
+    /// 앞으로는 400자, 뒤로는 800자까지만 넓힌다(긴 문장이 다음 쪽으로 이어지면 쪽 끝까지).
     static func sentence(around found: NSRange, in ns: NSString) -> NSRange {
         let limit = 400
-        func isEnd(_ i: Int) -> Bool {
-            guard i >= 0, i < ns.length, let c = UnicodeScalar(ns.character(at: i)), ".?!".unicodeScalars.contains(c) else { return false }
-            if i + 1 < ns.length, let next = UnicodeScalar(ns.character(at: i + 1)),
-               !CharacterSet.whitespacesAndNewlines.contains(next) { return false }
-            guard c == "." else { return true }
-            // 마침표 앞 낱말이 줄임말이면 문장 끝이 아니다.
-            var j = i - 1
-            while j >= 0, let s = UnicodeScalar(ns.character(at: j)), CharacterSet.letters.contains(s) || s == "." { j -= 1 }
-            let word = ns.substring(with: NSRange(location: j + 1, length: i - j - 1)).lowercased()
-            // J. 같은 이니셜(앞이 빈칸)은 끝이 아니다. Swin-T. 처럼 낱말에 붙은 한 글자는 끝이다.
-            let standalone = j < 0 || UnicodeScalar(ns.character(at: j)).map { CharacterSet.whitespacesAndNewlines.contains($0) || $0 == "(" } ?? true
-            if word.count == 1, standalone, let first = word.unicodeScalars.first, CharacterSet.letters.contains(first) { return false }
-            return !abbreviations.contains(word)
-        }
+        func isEnd(_ i: Int) -> Bool { isSentenceEnd(i, in: ns) }
         var end = found.location + found.length
         let maxEnd = min(ns.length, end + 2 * limit)
         // 찾은 부분이 이미 문장 끝에서 끝나면 그대로.
@@ -153,6 +165,22 @@ public enum CitationAnchor {
                   CharacterSet.whitespacesAndNewlines.contains(c) { start += 1 }
         }
         return NSRange(location: start, length: end - start)
+    }
+
+    /// i 자리가 문장 끝인가: . ? ! 뒤에 빈칸·줄바꿈(또는 글 끝). e.g. · et al. · Fig. 같은 줄임말과 J. 같은 이니셜은 아니다.
+    static func isSentenceEnd(_ i: Int, in ns: NSString) -> Bool {
+        guard i >= 0, i < ns.length, let c = UnicodeScalar(ns.character(at: i)), ".?!".unicodeScalars.contains(c) else { return false }
+        if i + 1 < ns.length, let next = UnicodeScalar(ns.character(at: i + 1)),
+           !CharacterSet.whitespacesAndNewlines.contains(next) { return false }
+        guard c == "." else { return true }
+        // 마침표 앞 낱말이 줄임말이면 문장 끝이 아니다.
+        var j = i - 1
+        while j >= 0, let s = UnicodeScalar(ns.character(at: j)), CharacterSet.letters.contains(s) || s == "." { j -= 1 }
+        let word = ns.substring(with: NSRange(location: j + 1, length: i - j - 1)).lowercased()
+        // J. 같은 이니셜(앞이 빈칸)은 끝이 아니다. Swin-T. 처럼 낱말에 붙은 한 글자는 끝이다.
+        let standalone = j < 0 || UnicodeScalar(ns.character(at: j)).map { CharacterSet.whitespacesAndNewlines.contains($0) || $0 == "(" } ?? true
+        if word.count == 1, standalone, let first = word.unicodeScalars.first, CharacterSet.letters.contains(first) { return false }
+        return !abbreviations.contains(word)
     }
 
     private static let abbreviations: Set<String> = [

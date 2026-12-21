@@ -50,6 +50,37 @@ if CommandLine.arguments.count > 5, CommandLine.arguments[1] == "--claude-ask" {
     exit(0)
 }
 
+// pmcheck --cite <pdf> <쪽> <근거>: Claude 쪽 인용을 눌렀을 때 고를 글(쪽마다)을 보인다. 읽기만.
+if CommandLine.arguments.count > 4, CommandLine.arguments[1] == "--cite" {
+    let a = CommandLine.arguments
+    guard let pdf = PDFDocument(url: URL(fileURLWithPath: a[2])), let page = Int(a[3]) else { print("PDF나 쪽 번호가 잘못됨"); exit(1) }
+    guard let found = CitationSelection.make(quote: a[4], page: page, in: pdf) else { print("못 찾음"); exit(0) }
+    for p in found.selection.pages {
+        let text = found.selection.selectionsByLine().filter { $0.pages.first == p }.compactMap(\.string).joined(separator: "⏎")
+        print("p.\(pdf.index(for: p) + 1): \(text)")
+    }
+    exit(0)
+}
+
+// pmcheck --cite-sweep <pdf>: 쪽마다 마지막 문장을 근거로 삼아 고를 글을 보인다(쪽 넘김 확인용). 읽기만.
+if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--cite-sweep" {
+    guard let pdf = PDFDocument(url: URL(fileURLWithPath: CommandLine.arguments[2])) else { print("PDF 없음"); exit(1) }
+    for n in 1..<pdf.pageCount {
+        guard let text = pdf.page(at: n - 1)?.string else { continue }
+        let ns = text as NSString
+        let tailStart = max(0, ns.length - 300)
+        let tail = ns.substring(from: tailStart)
+        guard let dot = tail.range(of: ". ", options: .backwards) else { continue }
+        let words = tail[dot.upperBound...].split(whereSeparator: { $0.isWhitespace }).prefix(6).joined(separator: " ")
+        guard words.count > 20, let found = CitationSelection.make(quote: words, page: n, in: pdf) else { continue }
+        let parts = found.selection.pages.map { p in
+            "p.\(pdf.index(for: p) + 1): " + found.selection.selectionsByLine().filter { $0.pages.first == p }.compactMap(\.string).joined(separator: "⏎")
+        }
+        print("[\(words.prefix(30))]\n  " + parts.joined(separator: "\n  "))
+    }
+    exit(0)
+}
+
 // pmcheck --claude-preview <출력 폴더>: Claude 패널을 창 없이 그려 PNG로 남긴다(밝은·어두운 모드).
 if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--claude-preview" {
     _ = NSApplication.shared
@@ -382,6 +413,51 @@ let headed = CitationAnchor.range(of: "evolution of scientific fields", in: twoC
 check(headed?.hasPrefix("The rapid evolution") == true, "근거: Abstract 머리 줄 위로는 올라가지 않는다 (\(headed?.prefix(30) ?? "nil"))")
 let pageEnd = CitationAnchor.range(of: "these approaches fail to account", in: twoColumn).map { (twoColumn as NSString).substring(with: $0) }
 check(pageEnd == "Additionally, these approaches fail to account", "근거: 다음 쪽으로 이어지는 문장은 쪽 끝까지")
+// 쪽을 넘는 근거: 글자를 자리에 놓아 PDF를 만들고 고를 글을 본다(쪽 번호·머리글은 자리로 빠지고, 다음 쪽에서 잇는다).
+func citationPDF(_ pages: [[(String, CGFloat, CGFloat, CGFloat)]]) -> PDFDocument {
+    let data = NSMutableData()
+    var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+    let ctx = CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil)!
+    for items in pages {
+        ctx.beginPDFPage(nil)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        for (text, x, y, size) in items {
+            NSAttributedString(string: text, attributes: [.font: NSFont(name: "Times New Roman", size: size) ?? .systemFont(ofSize: size)])
+                .draw(at: NSPoint(x: x, y: y))
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        ctx.endPDFPage()
+    }
+    ctx.closePDF()
+    return PDFDocument(data: data as Data)!
+}
+let crossBody: [String] = ["The method works on many corpora. While corpus methods capture topics well, they rely",
+                      "on rigid approaches that are restricted to the vocabulary and lack background knowledge",
+                      "given their origins in older work and in the classic literature on this problem for"]
+let crossDoc = citationPDF([
+    crossBody.enumerated().map { ($0.element, 72, 700 - CGFloat($0.offset) * 14, 12) } + [("29834", 296, 60, 12)],
+    [("Published as a conference paper", 72, 750, 10),
+     ("several decades of research in the area. Next sentence starts a new idea here and goes", 72, 700, 12),
+     ("on to finish the paragraph with more words that are not part of the evidence at all.", 72, 686, 12),
+     ("A second paragraph follows with enough text to fill a whole line of the body column.", 72, 660, 12),
+     ("It keeps going so that the page looks like a normal page of a paper with body lines.", 72, 646, 12)],
+])
+let crossSel = CitationSelection.make(quote: "they rely on rigid approaches that are restricted to the vocabulary", page: 1, in: crossDoc)
+let crossText = crossSel.map { sel in sel.selection.pages.map { p in
+    "p.\(crossDoc.index(for: p) + 1): " + sel.selection.selectionsByLine().filter { $0.pages.first == p }.compactMap(\.string).joined(separator: " ") } }
+check(crossText?.count == 2 && crossText?[0].hasPrefix("p.1: While corpus methods") == true && crossText?[0].contains("29834") == false
+      && crossText?[1] == "p.2: several decades of research in the area.",
+      "근거: 쪽 번호·머리글은 빼고 다음 쪽 첫 문장 끝까지 잇는다 (\(crossText ?? []))")
+let tableFirst = citationPDF([
+    crossBody.enumerated().map { ($0.element, 72, 700 - CGFloat($0.offset) * 14, 12) },
+    [("Table 3: Results on four datasets and the full set of baselines that we compare against", 72, 700, 10),
+     ("several decades of research in the area. Next sentence starts a new idea here and goes", 72, 600, 12),
+     ("on to finish the paragraph with more words that are not part of the evidence at all.", 72, 586, 12),
+     ("A second paragraph follows with enough text to fill a whole line of the body column.", 72, 560, 12)],
+])
+let tableSel = CitationSelection.make(quote: "they rely on rigid approaches that are restricted to the vocabulary", page: 1, in: tableFirst)
+check(tableSel?.selection.pages.count == 1, "근거: 다음 쪽 맨 앞이 표·캡션이면 잇지 않는다(확실할 때만 잇는다)")
 check(found("a sentence that is not on this page at all") == nil && found("Figure 9") == nil && found("gain") == nil,
       "근거: 없거나 너무 짧으면 찾지 않는다")
 // 한글 입력 중 녹음: ⌃⌘L이 "ㅣ"로 와도 l로 저장

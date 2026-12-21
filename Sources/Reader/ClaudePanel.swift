@@ -767,19 +767,8 @@ final class ClaudePanel: NSViewController {
     static func foundAnchors(in answer: String, document: PDFDocument?, cache: inout [Int: String]) -> [String] {
         guard let document else { return [] }
         return CitationAnchor.anchors(in: answer).compactMap { page, quote in
-            locate(quote: quote, page: page, in: document, cache: &cache) == nil ? nil : "\(page)|\(quote)"
+            CitationSelection.locate(quote: quote, page: page, in: document, cache: &cache) == nil ? nil : "\(page)|\(quote)"
         }
-    }
-
-    /// 근거를 그 쪽에서 찾고, 없으면 바로 앞·뒤 쪽에서 찾는다(쪽 경계에 걸친 문장은 Claude가 다음 쪽으로 적기도 한다).
-    static func locate(quote: String, page: Int, in document: PDFDocument, cache: inout [Int: String])
-        -> (page: PDFPage, range: NSRange)? {
-        for number in [page, page - 1, page + 1] where number >= 1 && number <= document.pageCount {
-            if cache[number] == nil { cache[number] = document.page(at: number - 1)?.string ?? "" }
-            if let range = CitationAnchor.range(of: quote, in: cache[number] ?? ""),
-               let pdfPage = document.page(at: number - 1) { return (pdfPage, range) }
-        }
-        return nil
     }
 
     /// 웹 보기에 넘길 메시지 하나.

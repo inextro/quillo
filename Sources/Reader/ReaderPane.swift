@@ -203,9 +203,8 @@ final class ReaderPane: Pane, NSToolbarDelegate, NSMenuItemValidation {
         // Claude가 숨겨 둔 근거가 있으면 그 쪽에서 찾아 파란 선택으로 보인다(PDF에는 남지 않는다). 못 찾으면 쪽으로만.
         claudePanel.onGoToPage = { [weak self] number, quote in
             guard let self, let document = self.pdfView.document, let page = document.page(at: number - 1) else { return }
-            var cache: [Int: String] = [:]
-            if let quote, let found = ClaudePanel.locate(quote: quote, page: number, in: document, cache: &cache),
-               let selection = found.page.selection(for: found.range) {
+            if let quote, let found = CitationSelection.make(quote: quote, page: number, in: document) {
+                let selection = found.selection
                 self.pdfView.go(to: found.page)
                 self.pdfView.setCurrentSelection(selection, animate: true)
                 self.pdfView.scrollSelectionToVisible(nil)
