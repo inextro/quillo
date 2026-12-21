@@ -1,11 +1,13 @@
 import AppKit
+import PaperMarkCore
 import WebKit
 
 /// Claude 패널의 대화 목록. 앱에 넣은 chat.html(marked + KaTeX)을 WKWebView로 띄워 Markdown·수식·표를 그린다.
 /// 페이지가 준비되기 전에 온 호출은 모아 두었다가 준비되면 보낸다.
 final class ClaudeConversationView: NSView, WKNavigationDelegate, WKScriptMessageHandler {
     /// 답의 (p.N)을 눌렀을 때.
-    var onGoToPage: ((Int) -> Void)?
+    /// 쪽 링크를 눌렀을 때: 쪽 번호와, 있으면 Claude가 숨겨 둔 근거(원문 몇 단어나 Figure 3 같은 이름).
+    var onGoToPage: ((Int, String?) -> Void)?
 
     private var webView: WKWebView!
     private var ready = false
@@ -92,8 +94,8 @@ final class ClaudeConversationView: NSView, WKNavigationDelegate, WKScriptMessag
             return decisionHandler(.allow)
         }
         decisionHandler(.cancel)
-        if url.scheme == "quillo-page", let page = Int(url.absoluteString.dropFirst("quillo-page:".count)) {
-            onGoToPage?(page)
+        if url.scheme == "quillo-page", let link = CitationAnchor.pageLink(url.absoluteString) {
+            onGoToPage?(link.page, link.quote)
         } else if url.scheme == "http" || url.scheme == "https" {
             NSWorkspace.shared.open(url)
         }

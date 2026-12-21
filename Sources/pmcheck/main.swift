@@ -57,9 +57,9 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--claude-previe
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let messages = [
         ChatMessage(role: .user, text: "이 논문의 핵심 기여가 뭐야?"),
-        ChatMessage(role: .assistant, text: "**Serendipity를 직접 최적화하는 LLM 추천기**를 제안합니다 (p.1).\n\n### 핵심\n1. 사용자 피드백에서 *뜻밖의 만족*을 라벨로 만들고 (p.3)\n2. `SUN` 데이터로 정렬 학습을 합니다 (p.5)\n\n- 기존 방법보다 serendipity 지표가 올랐습니다 (p.7).\n- 대신 정확도는 조금 떨어집니다.", duration: 9.4),
+        ChatMessage(role: .assistant, text: "**Serendipity를 직접 최적화하는 LLM 추천기**를 제안합니다 (p.1).\n\n### 핵심\n1. 사용자 피드백에서 *뜻밖의 만족*을 라벨로 만들고 (p.3)[[Q: we label unexpected satisfaction from feedback]]\n2. `SUN` 데이터로 정렬 학습을 합니다 (p.5)[[Q: Table 2]]\n\n- 기존 방법보다 serendipity 지표가 올랐습니다 (p.7).\n- 대신 정확도는 조금 떨어집니다.", duration: 9.4),
         ChatMessage(role: .user, text: "부록의 latency 결과는?", selection: .init(page: 6, text: "we report the latency of SOLAR in Appendix E")),
-        ChatMessage(role: .assistant, text: "평균 2.13초, P99 2.98초, QPS 10.48입니다 (p.15).\n\n| 지표 | 값 |\n|---|---|\n| 평균 | 2.13s |\n| P99 | 2.98s |\n\n손실은 $\\mathcal{L} = -\\sum_{i} \\log p_\\theta(y_i \\mid x)$ 이고,\n$$\\hat{r}_{ui} = \\frac{\\exp(s_{ui}/\\tau)}{\\sum_j \\exp(s_{uj}/\\tau)}$$", duration: 6.1, model: "claude-sonnet-5-5"),
+        ChatMessage(role: .assistant, text: "평균 2.13초, P99 2.98초, QPS 10.48입니다 (p.15).\n\n| 지표 | 값 |\n|---|---|\n| 평균 | 2.13s |\n| P99 | 2.98s |\n\n손실은 $\\mathcal{L} = -\\sum_{i} \\log p_\\theta(y_i \\mid x)$ 이고,\n$$\\hat{r}_{ui} = \\frac{\\exp(s_{ui}/\\tau)}{\\sum_j \\exp(s_{uj}/\\tau)}$$", duration: 6.1, model: "claude-sonnet-5-5", anchored: true),
         ChatMessage(role: .user, text: "다른 모델과 비교하면?"),
         ChatMessage(role: .assistant, text: "", error: "Claude usage limit reached. resets 5pm"),
     ]
@@ -333,6 +333,47 @@ check(ctrlOptUp.display == "⌃⌥⇧↑", "기능 키는 Shift 유지 (\(ctrlOp
 // 누르고 있는 키: 키 위치 이름, 쓸 수 없는 키
 check(KeyName.name(49) == "Space" && KeyName.name(17) == "T" && KeyName.name(8) == "C", "누르는 키 이름 Space·T·C")
 check(KeyName.name(200) == "Key 200", "모르는 키는 번호로")
+
+// Claude 쪽 근거: 링크 나누기, 쪽 글에서 문장·그림·표·수식 찾기
+check(CitationAnchor.pageLink("quillo-page:4?q=we%20observe%20a%20gain")! == (4, "we observe a gain")
+      && CitationAnchor.pageLink("quillo-page:12")! == (12, nil) && CitationAnchor.pageLink("quillo-page:x") == nil
+      && CitationAnchor.pageLink("quillo-page:2?q=%285%29")! == (2, "(5)"), "쪽 링크 나누기")
+let citePage = """
+Abstract. Recommender systems often over\u{AD}fit to past clicks. We propose a repre-
+sentation that improves serendipity, and we observe a consistent gain across all
+datasets (see Figure 3). The ef\u{FB01}cient variant is shown in Table 2.
+Prior work (Kim et al. 2020) uses e.g. graph models for planning, see Fig. 2 and Sec. 4. It is slow.
+Ours matches Swin-T.
+This was shown by J. Doe in 2021.
+L = −Σ log p(y|x) (5)
+Figure 3: Serendipity over training steps. Higher is better.
+Table 2. Results on four datasets.
+"""
+func found(_ q: String) -> String? { CitationAnchor.range(of: q, in: citePage).map { (citePage as NSString).substring(with: $0) } }
+let proposeSentence = "We propose a repre-\nsentation that improves serendipity, and we observe a consistent gain across all\ndatasets (see Figure 3)."
+check(found("we observe a consistent gain across all datasets") == proposeSentence,
+      "근거: 줄바꿈을 넘는 문장을 그 문장 전체로 (\(found("we observe a consistent gain across all datasets") ?? "nil"))")
+check(found("We propose a representation that improves serendipity") == proposeSentence, "근거: 줄 끝 하이픈")
+check(found("The efficient variant") == "The ef\u{FB01}cient variant is shown in Table 2.", "근거: 합자")
+check(found("we observe a consistent gain across all datasets in every single experiment we ran")
+        == proposeSentence, "근거: 뒤가 달라도 앞 여섯 단어로")
+check(found("uses e.g. graph models for planning") == "Prior work (Kim et al. 2020) uses e.g. graph models for planning, see Fig. 2 and Sec. 4.",
+      "근거: 줄임말(et al., e.g., Fig.)에서 문장을 끊지 않는다 (\(found("uses e.g. graph models for planning") ?? "nil"))")
+check(found("Figure 3")?.hasPrefix("Figure 3: Serendipity over training steps.") == true, "근거: 그림은 본문 언급이 아니라 캡션 (\(found("Figure 3") ?? "nil"))")
+check(found("Table 2") == "Table 2. Results on four datasets.", "근거: 표 캡션 (\(found("Table 2") ?? "nil"))")
+check(found("(5)") == "L = −Σ log p(y|x) (5)" && found("Eq. (5)") == found("(5)") && found("Equation 5") == found("(5)"),
+      "근거: 수식 번호 줄 (\(found("(5)") ?? "nil"))")
+check(found("Ours matches") == "Ours matches Swin-T." && found("was shown by") == "This was shown by J. Doe in 2021.",
+      "근거: Swin-T. 는 문장 끝, J. 이니셜은 아니다 (\(found("Ours matches") ?? "nil") / \(found("was shown by") ?? "nil"))")
+check(found("Prior work Kim et al … It is slow") == "Prior work (Kim et al. 2020) uses e.g. graph models for planning, see Fig. 2 and Sec. 4. It is slow."
+      && found("We propose a representation ... efficient variant is shown in Table 2")?.hasSuffix("is shown in Table 2.") == true
+      && found("We propose a representation … words that are nowhere")?.hasSuffix("datasets (see Figure 3).") == true,
+      "근거: … 범위는 첫 문장 처음부터 마지막 문장 끝까지, 끝을 못 찾으면 첫 문장만")
+let citeAnswer = "기여 (p.3)[[Q: we label unexpected satisfaction]], 표 (p.7)[[Table 1]], 종합 (p.2), 범위 (pp.4–5)[[Q: a … b]]"
+check(CitationAnchor.anchors(in: citeAnswer).map { "\($0.page)|\($0.quote)" } == ["3|we label unexpected satisfaction", "7|Table 1", "4|a … b"],
+      "근거: 답에서 쪽 인용과 숨은 근거 뽑기 (화면 규칙과 같게)")
+check(found("a sentence that is not on this page at all") == nil && found("Figure 9") == nil && found("gain") == nil,
+      "근거: 없거나 너무 짧으면 찾지 않는다")
 // 한글 입력 중 녹음: ⌃⌘L이 "ㅣ"로 와도 l로 저장
 let hangulL = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .command], timestamp: 0,
                                windowNumber: 0, context: nil, characters: "ㅣ", charactersIgnoringModifiers: "ㅣ",

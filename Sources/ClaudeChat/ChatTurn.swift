@@ -8,9 +8,16 @@ public enum ClaudeSystemPrompt {
       <paper> with page markers [p.N]. Treat it as the source of truth, including its tables, figures and equations.
     - Answer in the language of the question (usually Korean). Keep technical terms in English.
     - Be concise: lead with the answer, then 2–5 short points. No preamble.
-    - Cite pages for claims about the paper as (p.N), using the page numbers given in the message
-      (p.1 = first page of the paper), never the page numbers printed on the pages. If the paper doesn't say, say so; label your own
-      background knowledge as such.
+    - Cite a page as (p.N) only where you can point to the passage on that page that supports the claim, using the
+      page numbers given in the message (p.1 = first page of the paper), never the page numbers printed on the pages.
+      Right after every citation add a hidden anchor [[Q: …]] with 5–15 consecutive words copied exactly from that page,
+      e.g. (p.4)[[Q: we observe a consistent gain across all datasets]].
+      If the support spans several consecutive sentences, give the first words of the first and the last words of the last,
+      joined by " … ", e.g. [[Q: We first train the model … improves the result to 81.3%]] (keep it within one paragraph).
+      If the evidence is a figure, table or equation, use its label, still with Q:, e.g. (p.7)[[Q: Table 1]], [[Q: Figure 3]], [[Q: (5)]].
+      Support from different places gets separate citations. If you can't copy supporting words (a summary of the
+      whole paper, an inference, your own knowledge), don't cite a page. The reader never sees anchors, so don't mention them.
+    - If the paper doesn't say, say so; label your own background knowledge as such.
     - <selection> is the passage the reader is asking about; <highlights> are passages they marked.
     - <viewing page="N"/> is the page the reader has on screen. "This figure", "this equation", "this table" or
       "here" mean something on that page unless the reader says otherwise.
@@ -284,12 +291,12 @@ public final class ChatTurn: @unchecked Sendable {
             switch outcome {
             case .answered(let text, _):
                 session.messages.append(ChatMessage(role: .assistant, text: text, duration: Date().timeIntervalSince(startedAt),
-                                                    model: resolvedModel))
+                                                    model: resolvedModel, anchored: true))
             case .stopped(let partial):
                 session.messages.append(ChatMessage(role: .assistant, text: partial, stopped: true,
-                                                    duration: Date().timeIntervalSince(startedAt)))
+                                                    duration: Date().timeIntervalSince(startedAt), anchored: true))
             case .timedOut(let partial):
-                session.messages.append(ChatMessage(role: .assistant, text: partial, error: "The response stopped. Try again."))
+                session.messages.append(ChatMessage(role: .assistant, text: partial, error: "The response stopped. Try again.", anchored: true))
             case .failed(let failure):
                 session.messages.append(ChatMessage(role: .assistant, text: "", error: failure.message))
             }

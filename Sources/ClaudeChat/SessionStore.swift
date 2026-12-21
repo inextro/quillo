@@ -19,6 +19,9 @@ public struct ChatMessage: Codable, Equatable, Sendable {
     public var duration: Double?
     /// 답한 모델 ID(예: claude-sonnet-5-5).
     public var model: String?
+    /// 쪽 인용마다 숨은 근거([[Q: …]])를 달라고 한 뒤의 답이면 true. 근거 없는 인용은 흐리게 보인다.
+    /// 그 전의 답(nil)은 쪽 표기를 예전처럼 모두 링크로 둔다.
+    public var anchored: Bool?
 
     public struct Selection: Codable, Equatable, Sendable {
         public var page: Int
@@ -28,7 +31,7 @@ public struct ChatMessage: Codable, Equatable, Sendable {
 
     public init(role: Role, text: String, date: Date = Date(), selection: Selection? = nil,
                 stopped: Bool = false, error: String? = nil, duration: Double? = nil,
-                model: String? = nil) {
+                model: String? = nil, anchored: Bool? = nil) {
         self.role = role
         self.text = text
         self.date = date
@@ -37,6 +40,7 @@ public struct ChatMessage: Codable, Equatable, Sendable {
         self.error = error
         self.duration = duration
         self.model = model
+        self.anchored = anchored
     }
 }
 

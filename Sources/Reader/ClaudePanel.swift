@@ -1,6 +1,7 @@
 import AppKit
 import ClaudeChat
 import PDFKit
+import PaperMarkCore
 
 /// 서재 앱이 알려 주는 논문 정보. 대화를 파일 경로 대신 서재 항목으로 찾고(옮기거나 이름이 바뀌어도 이어짐),
 /// Claude에게 넘길 제목·저자·학회·연도를 서재 정보로 채운다.
@@ -171,7 +172,7 @@ final class ClaudePanel: NSViewController {
         set { UserDefaults.standard.set(newValue, forKey: Self.includePageKey) }
     }
     /// 답의 (p.N)을 누르면 그 쪽으로 간다.
-    var onGoToPage: ((Int) -> Void)? {
+    var onGoToPage: ((Int, String?) -> Void)? {
         get { conversation.onGoToPage }
         set { conversation.onGoToPage = newValue }
     }
@@ -747,10 +748,38 @@ final class ClaudePanel: NSViewController {
         cachedKey = nil
         ClaudeShared.pruneIfNeeded(store)
         let messages = store.session(for: key)?.messages ?? []
-        conversation.render(messages.map(webMessage))
+        var pageText: [Int: String] = [:]
+        let document = currentPDF()
+        conversation.render(messages.map { message in
+            var m = webMessage(message)
+            if message.role == .assistant, message.anchored == true {
+                m["anchored"] = true
+                m["found"] = Self.foundAnchors(in: message.text, document: document, cache: &pageText)
+            }
+            return m
+        })
         streaming = false
         updateEmptyView()
         emptyView.isHidden = !messages.isEmpty || !ClaudeShared.connected
+    }
+
+    /// 답의 숨은 근거 중 PDF에서 실제로 찾은 것("쪽|근거"). 화면은 찾은 인용만 링크로 두고 나머지는 흐리게 보인다.
+    static func foundAnchors(in answer: String, document: PDFDocument?, cache: inout [Int: String]) -> [String] {
+        guard let document else { return [] }
+        return CitationAnchor.anchors(in: answer).compactMap { page, quote in
+            locate(quote: quote, page: page, in: document, cache: &cache) == nil ? nil : "\(page)|\(quote)"
+        }
+    }
+
+    /// 근거를 그 쪽에서 찾고, 없으면 바로 앞·뒤 쪽에서 찾는다(쪽 경계에 걸친 문장은 Claude가 다음 쪽으로 적기도 한다).
+    static func locate(quote: String, page: Int, in document: PDFDocument, cache: inout [Int: String])
+        -> (page: PDFPage, range: NSRange)? {
+        for number in [page, page - 1, page + 1] where number >= 1 && number <= document.pageCount {
+            if cache[number] == nil { cache[number] = document.page(at: number - 1)?.string ?? "" }
+            if let range = CitationAnchor.range(of: quote, in: cache[number] ?? ""),
+               let pdfPage = document.page(at: number - 1) { return (pdfPage, range) }
+        }
+        return nil
     }
 
     /// 웹 보기에 넘길 메시지 하나.

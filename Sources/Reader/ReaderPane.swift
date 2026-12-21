@@ -200,9 +200,18 @@ final class ReaderPane: Pane, NSToolbarDelegate, NSMenuItemValidation {
             return index + 1
         }
         // 답의 (p.N)을 누르면 그 쪽으로 간다(링크 이동처럼 Back으로 돌아올 수 있다).
-        claudePanel.onGoToPage = { [weak self] number in
-            guard let self, let page = self.pdfView.document?.page(at: number - 1) else { return }
-            self.pdfView.go(to: page)
+        // Claude가 숨겨 둔 근거가 있으면 그 쪽에서 찾아 파란 선택으로 보인다(PDF에는 남지 않는다). 못 찾으면 쪽으로만.
+        claudePanel.onGoToPage = { [weak self] number, quote in
+            guard let self, let document = self.pdfView.document, let page = document.page(at: number - 1) else { return }
+            var cache: [Int: String] = [:]
+            if let quote, let found = ClaudePanel.locate(quote: quote, page: number, in: document, cache: &cache),
+               let selection = found.page.selection(for: found.range) {
+                self.pdfView.go(to: found.page)
+                self.pdfView.setCurrentSelection(selection, animate: true)
+                self.pdfView.scrollSelectionToVisible(nil)
+            } else {
+                self.pdfView.go(to: page)
+            }
         }
         claudeItem = NSSplitViewItem(inspectorWithViewController: claudePanel)
         claudeItem.minimumThickness = 300

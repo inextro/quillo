@@ -54,6 +54,8 @@ body {
 .answer .katex-display { margin: .6em 0; overflow-x: auto; overflow-y: hidden; }
 .answer a { color: var(--link); text-decoration: none; }
 .answer a.page { white-space: nowrap; }
+/* 근거를 확인하지 못한 쪽 인용: 링크 없이 흐리게 */
+.answer .page.dim { white-space: nowrap; color: var(--muted); }
 .answer a:hover { text-decoration: underline; }
 .footer { display: flex; align-items: center; gap: 10px; margin-top: 6px; color: var(--faint); font-size: 12px; }
 .footer button { all: unset; cursor: default; color: var(--faint); font-size: 12px; }
@@ -96,10 +98,35 @@ function renderMarkdown(text) {
   return html;
 }
 
+// 쪽 인용 뒤의 숨은 근거 [[Q: …]]를 링크에 담고 글에서는 뺀다. 링크를 누르면 그 쪽에서 근거를 찾아 고른다.
+// 답이 오는 중의 덜 온 표시([[Q: 로 시작해 아직 닫히지 않은 것)도 보이지 않게 한다.
+const anchorRE = /(\bpp?\.\s?(\d{1,4})(?:\s?[–-]\s?\d{1,4})?)(\)?)\s*\[\[(?:Q:\s*)?([^\]\n]*?)\s*\]\]/g;
+// found: Swift가 쪽 글에서 찾은 근거("쪽|근거"). 주면 그 밖의 근거는 링크 대신 흐린 글자(quillo-dim)로 둔다.
+function linkAnchors(text, found) {
+  return text
+    .replace(anchorRE, (_, label, page, close, quote) => {
+      if (found && !found.has(`${page}|${quote}`)) return `[${label}](<quillo-dim:${page}>)${close}`;
+      const q = encodeURIComponent(quote).replace(/[()]/g, (c) => c === "(" ? "%28" : "%29");
+      return `[${label}](<quillo-page:${page}?q=${q}>)${close}`;
+    })
+    .replace(/\s*\[\[[^\]\n]*\]\]/g, "")
+    // 아직 덜 온 표시([, [[, [[Q: we…)는 끝까지 올 때까지 숨긴다.
+    .replace(/\s*\[(?:\[[^\]\n]*\]?)?$/, "");
+}
+
+// 복사할 때는 숨은 근거를 뺀다.
+const stripAnchors = (text) => text.replace(/\s*\[\[[^\]\n]*\]\]/g, "");
+
 // 답의 (p.12), (p.3–4) 같은 쪽 표기를 누르면 그 쪽으로 간다.
-function linkPages(root) {
+// strict: 근거를 달라고 한 뒤의 답. 근거 없는 쪽 표기는 링크로 만들지 않고 흐리게 둔다.
+function linkPages(root, strict) {
+  for (const a of root.querySelectorAll('a[href^="quillo-dim:"]')) {
+    const span = document.createElement("span");
+    span.className = "page dim"; span.textContent = a.textContent;
+    a.replaceWith(span);
+  }
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode: (n) => n.parentElement.closest(".katex, code, pre, a") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    acceptNode: (n) => n.parentElement.closest(".katex, code, pre, a, .page") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
   });
   const nodes = [];
   while (walker.nextNode()) nodes.push(walker.currentNode);
@@ -112,9 +139,15 @@ function linkPages(root) {
     let last = 0, m;
     while ((m = re.exec(text))) {
       frag.append(text.slice(last, m.index));
-      const a = document.createElement("a");
-      a.className = "page"; a.href = `quillo-page:${m[1]}`; a.textContent = m[0];
-      frag.append(a);
+      if (strict) {
+        const span = document.createElement("span");
+        span.className = "page dim"; span.textContent = m[0];
+        frag.append(span);
+      } else {
+        const a = document.createElement("a");
+        a.className = "page"; a.href = `quillo-page:${m[1]}`; a.textContent = m[0];
+        frag.append(a);
+      }
       last = m.index + m[0].length;
     }
     frag.append(text.slice(last));
@@ -122,11 +155,13 @@ function linkPages(root) {
   }
 }
 
-function answerElement(text) {
+// m.anchored면 Swift가 확인한 근거(m.found)만 링크로 둔다. 답이 오는 중에는 아직 확인 전이라 모두 링크로 둔다.
+function answerElement(text, m) {
+  const strict = !!m?.anchored;
   const div = document.createElement("div");
   div.className = "answer";
-  div.innerHTML = renderMarkdown(text);
-  linkPages(div);
+  div.innerHTML = renderMarkdown(linkAnchors(text, strict ? new Set(m.found || []) : null));
+  linkPages(div, strict);
   return div;
 }
 
@@ -154,13 +189,13 @@ function userTurn(m) {
 function assistantTurn(m) {
   const turn = el("div", "turn");
   if (m.worked) turn.append(el("div", "meta", m.worked));
-  if (m.text) turn.append(answerElement(m.text));
+  if (m.text) turn.append(answerElement(m.text, m));
   if (m.error) turn.append(el("div", "note error", m.error));
   else if (m.stopped) turn.append(el("div", "note", "Stopped"));
   else if (m.text) {
     const footer = el("div", "footer");
     const copy = el("button", null, "Copy");
-    copy.onclick = () => { post({ type: "copy", text: m.text }); copy.textContent = "Copied"; setTimeout(() => copy.textContent = "Copy", 1200); };
+    copy.onclick = () => { post({ type: "copy", text: stripAnchors(m.text) }); copy.textContent = "Copied"; setTimeout(() => copy.textContent = "Copy", 1200); };
     footer.append(copy, el("span", null, m.footer || ""));
     turn.append(footer);
   }
