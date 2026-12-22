@@ -247,6 +247,10 @@ private func dynamic(light: NSColor, dark: NSColor) -> NSColor {
 }
 private let cardFill = dynamic(light: NSColor(white: 0, alpha: 0.045), dark: NSColor(white: 1, alpha: 0.07))
 private let cardStroke = dynamic(light: NSColor(white: 0, alpha: 0.10), dark: NSColor(white: 1, alpha: 0.12))
+/// 입력 상자 테두리: 밝은 모드는 배경과 상자가 둘 다 밝아 카드보다 진하게.
+private let inputStroke = dynamic(light: NSColor(white: 0, alpha: 0.24), dark: NSColor(white: 1, alpha: 0.12))
+/// 패널 배경: 밝은 모드는 회백색(이슈 #2, 정민 결정 2026-12-22). 어두운 모드는 inspector 배경 그대로.
+private let panelFill = dynamic(light: NSColor(srgbRed: 249 / 255, green: 249 / 255, blue: 249 / 255, alpha: 1), dark: .clear)
 private let inputFill = dynamic(light: .white, dark: NSColor(white: 1, alpha: 0.06))
 
 /// 리더 오른쪽 칸: 이 논문에 대해 Claude와 대화한다. 탭(=논문)마다 하나씩 있다.
@@ -346,7 +350,7 @@ final class ClaudePanel: NSViewController {
     }
 
     override func loadView() {
-        let view = NSView()
+        let view = PanelBackgroundView()
 
         // 머리줄: Claude 이름, 새 대화
         let mark = PanelIcon.view(size: 12)
@@ -431,6 +435,7 @@ final class ClaudePanel: NSViewController {
         sendButton.translatesAutoresizingMaskIntoConstraints = false
 
         inputCard.fill = inputFill
+        inputCard.stroke = inputStroke
         inputCard.radius = 14
         inputCard.translatesAutoresizingMaskIntoConstraints = false
         attachmentRow.spacing = 8
@@ -449,7 +454,7 @@ final class ClaudePanel: NSViewController {
         attachmentHeight = attachmentRow.heightAnchor.constraint(equalToConstant: 0)
         inputHeight = inputScroll.heightAnchor.constraint(equalToConstant: 26)
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
+            header.topAnchor.constraint(equalTo: view.visibleTop.topAnchor, constant: 10),
             header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
             header.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
             conversation.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 6),
@@ -1113,6 +1118,64 @@ private final class AttachmentThumbnail: NSView {
     @objc private func removeTapped() { onRemove() }
 }
 
+/// 패널 바탕. 도구 막대와 탭 줄 밑은 칠하지 않아 막대 모양이 그대로다.
+/// 패널을 접었다 펴면 AppKit이 가끔 safe area에서 탭 줄 높이를 빼먹어 머리줄이 막대 밑으로 숨는다.
+/// 그래서 창 안에서는 safe area 대신 창의 contentLayoutRect(막대를 뺀 자리)를 읽어 맞춘다.
+/// contentLayoutGuide에 제약을 걸면 창 전체의 safe area가 0이 되어 목차가 막대 밑으로 들어가므로 쓰지 않는다.
+private final class PanelBackgroundView: NSView {
+    /// 위쪽이 막대 바로 아래에 맞는 자리.
+    let visibleTop = NSLayoutGuide()
+    private var top: NSLayoutConstraint!
+    private var observation: NSKeyValueObservation?
+
+    init() {
+        super.init(frame: .zero)
+        addLayoutGuide(visibleTop)
+        top = visibleTop.topAnchor.constraint(equalTo: topAnchor)
+        let background = PanelFillView()
+        background.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(background)
+        NSLayoutConstraint.activate([
+            top,
+            visibleTop.leadingAnchor.constraint(equalTo: leadingAnchor),
+            visibleTop.trailingAnchor.constraint(equalTo: trailingAnchor),
+            visibleTop.bottomAnchor.constraint(equalTo: bottomAnchor),
+            background.topAnchor.constraint(equalTo: visibleTop.topAnchor),
+            background.leadingAnchor.constraint(equalTo: leadingAnchor),
+            background.trailingAnchor.constraint(equalTo: trailingAnchor),
+            background.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        observation = window?.observe(\.contentLayoutRect) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.fitTop() }
+        }
+        fitTop()
+    }
+
+    override func layout() {
+        fitTop()
+        super.layout()
+    }
+
+    private func fitTop() {
+        guard let window else { return }
+        let inset = max(0, bounds.maxY - convert(window.contentLayoutRect, from: nil).maxY)
+        if abs(top.constant - inset) > 0.1 { top.constant = inset }
+    }
+}
+
+private final class PanelFillView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        panelFill.setFill()
+        bounds.fill()
+    }
+}
+
 /// 둥근 카드(질문, 입력 상자).
 private final class CardView: NSView {
     var fill: NSColor = .clear
@@ -1372,6 +1435,31 @@ public enum ClaudePanelPreview {
         let fresh = ModelPickerController()
         out.append(fresh.view.fittingSize.height)
         return out
+    }
+
+    /// 검사용: 막대가 있는 창에서 safe area가 틀리게 와도(AppKit이 가끔 탭 줄 높이를 빼먹는다) 머리줄이 막대 아래 몇 pt에 있는지.
+    public static func headerGapForCheck() -> [CGFloat] {
+        let wasOffline = ClaudeShared.offline
+        ClaudeShared.offline = true
+        defer { ClaudeShared.offline = wasOffline }
+        let store = ChatSessionStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("quillo-header-check.json"))
+        let panel = ClaudePanel(fileURL: { nil }, displayName: "paper", store: store) { nil }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 700),
+                              styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        window.toolbar = NSToolbar(identifier: "check")
+        window.contentView = panel.view
+        func title(_ view: NSView) -> NSView? {
+            (view as? NSTextField)?.stringValue == "Claude" ? view : view.subviews.lazy.compactMap(title).first
+        }
+        func gap() -> CGFloat {
+            window.layoutIfNeeded()
+            guard let label = title(panel.view) else { return -1 }
+            return window.contentLayoutRect.maxY - label.convert(label.bounds, to: nil).maxY
+        }
+        let normal = gap()
+        panel.view.additionalSafeAreaInsets = NSEdgeInsets(top: -28, left: 0, bottom: 0, right: 0)
+        panel.view.needsLayout = true
+        return [normal, gap(), window.frame.height - window.contentLayoutRect.maxY]
     }
 
     /// 검사용: 사진을 보낼 꼴로 줄인 결과(데이터 크기, 종류, 가로·세로 픽셀).

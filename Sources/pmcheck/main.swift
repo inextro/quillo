@@ -2615,6 +2615,8 @@ do {
         let flow = ClaudePanelPreview.updateFlowForCheck(cli: cli, release: ClaudeRelease(latest: "2.1.354", models: [.init(name: "Opus 5.6", version: "2.1.354")]))
         check(flow == ["Opus 5.5 | claude-opus-5-5 | New model: Opus 5.6", "Opus 5.6 | claude-opus-5-6 | -"],
               "Claude 모델 메뉴: Update를 누르면 이름·넘길 ID가 새 모델로, 안내는 사라짐 (\(flow))")
+        let gaps = ClaudePanelPreview.headerGapForCheck()
+        check(gaps[2] > 0 && gaps[0] >= 9 && gaps[0] == gaps[1], "Claude 패널: 머리줄이 늘 도구 막대 바로 아래에 있음 (\(gaps))")
         let heights = ClaudePanelPreview.pickerHeightsForCheck()
         check(heights[0] > heights[1] && heights[1] > heights[2] && heights[2] == heights[3],
               "Claude 모델 메뉴: 업데이트 안내가 사라지면 높이도 줄어 여백이 남지 않음 (\(heights))")
