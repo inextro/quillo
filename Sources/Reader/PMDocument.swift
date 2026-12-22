@@ -56,6 +56,7 @@ final class PMDocument: NSDocument {
         guard let document = PDFDocument(data: data) else {
             throw NSError(domain: NSCocoaErrorDomain, code: NSFileReadCorruptFileError)
         }
+        document.delegate = SquareHighlightReader.shared
         // 데이터 감지가 켜져 있으면 "84 × 84 × 4"(전화번호), "20 episodes" 같은 글자에 점선 상자를 띄워
         // 그 위에서는 단어를 칠하기 어렵고, 누르면 전화를 걸기도 한다. 이 설정은 공개 헤더에 없어서
         // (PDFView 쪽은 deprecated) 있을 때만 KVC로 끈다.
@@ -102,6 +103,11 @@ final class PMDocument: NSDocument {
     }
 
     func recolor(_ highlight: PlacedHighlight, to color: NSColor) {
+        if Highlights.isHighlight(highlight.annotation) {
+            let new = PlacedHighlight(page: highlight.page, annotation: Highlights.recolored(highlight.annotation, to: color))
+            replace([highlight], with: [new], actionName: "Change Highlight Color")
+            return
+        }
         let old = highlight.annotation.color
         highlight.annotation.color = color
         undoManager?.registerUndo(withTarget: self) { $0.recolor(highlight, to: old) }

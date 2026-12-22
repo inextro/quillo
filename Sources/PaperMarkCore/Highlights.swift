@@ -11,6 +11,31 @@ public struct PlacedHighlight {
     }
 }
 
+/// 네모난 형광펜. PDFKit은 형광펜 양 끝을 둥글게 그리고 그 모양을 PDF에도 저장한다.
+/// PDF Expert에서 칠한 것과 같게 직접 네모로 그린다. 저장할 때도 이 그림이 주석의 모양(/AP)으로 들어가 다른 앱에서도 네모다.
+final class SquareHighlight: PDFAnnotation {
+    override func draw(with box: PDFDisplayBox, in context: CGContext) {
+        context.saveGState()
+        context.setBlendMode(.multiply)
+        // 다른 앱이 주석에 따로 적은 투명도(/CA)
+        if let alpha = value(forAnnotationKey: PDFAnnotationKey(rawValue: "/CA")) as? NSNumber { context.setAlpha(CGFloat(truncating: alpha)) }
+        context.setFillColor(color.cgColor)
+        context.fill(Highlights.rects(of: self))
+        context.restoreGState()
+    }
+}
+
+/// 파일에서 읽는 형광펜도 SquareHighlight로 만들게 한다. PDFKit은 네모로 저장된 형광펜도 다시 열면 둥글게 그릴 때가 있다.
+/// 그래서 예전에 둥글게 저장된 것도 화면에서는 네모로 보인다. 파일에 저장된 모양은 바꾸지 않는다.
+/// 쪽을 읽기 전에 문서의 delegate로 넣어야 한다.
+public final class SquareHighlightReader: NSObject, PDFDocumentDelegate {
+    public static let shared = SquareHighlightReader()
+
+    public func `class`(forAnnotationType annotationType: String) -> AnyClass {
+        annotationType.hasSuffix("Highlight") ? SquareHighlight.self : PDFAnnotation.self
+    }
+}
+
 public enum Highlights {
     public static func isHighlight(_ annotation: PDFAnnotation) -> Bool {
         (annotation.type ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "Highlight"
@@ -20,33 +45,177 @@ public enum Highlights {
     /// 줄마다 QuadPoints 사각형 하나를 넣어 PDF Expert 등 다른 리더에서도 한 덩어리로 보이게 한다.
     public static func make(from selection: PDFSelection, color: NSColor, author: String? = nil) -> [PlacedHighlight] {
         var pages: [PDFPage] = []
-        var rectsByPage: [ObjectIdentifier: [CGRect]] = [:]
+        var rectsByPage: [ObjectIdentifier: [CGRect]] = [:], inkByPage: [ObjectIdentifier: [CGRect]] = [:]
+        var glyphsByPage: [ObjectIdentifier: [CGRect]] = [:]
         for line in selection.selectionsByLine() {
+            // 그림은 PDFKit이 글자 하나(U+FFFC)로 준다. 그림까지 칠하면 아래 설명글을 덮으므로 글만 칠한다.
+            guard (line.string ?? "").contains(where: { $0 != "\u{FFFC}" && !$0.isWhitespace }) else { continue }
             for page in line.pages {
+                let key = ObjectIdentifier(page)
+                if glyphsByPage[key] == nil { glyphsByPage[key] = (0..<page.numberOfCharacters).map(page.characterBounds(at:)) }
                 let r = line.bounds(for: page)
                 guard r.width > 0.5, r.height > 0.5 else { continue }
-                let key = ObjectIdentifier(page)
+                inkByPage[key, default: []].append(inkRect(of: line, on: page, glyphs: glyphsByPage[key]!))
                 if rectsByPage[key] == nil { pages.append(page) }
                 rectsByPage[key, default: []].append(r)
             }
         }
         return pages.map { page in
-            PlacedHighlight(page: page, annotation: annotation(rects: joinLinePieces(rectsByPage[ObjectIdentifier(page)]!),
+            PlacedHighlight(page: page, annotation: annotation(rects: joinLinePieces(rectsByPage[ObjectIdentifier(page)]!, ink: inkByPage[ObjectIdentifier(page)]!),
                                                                 color: color, author: author))
         }
+    }
+
+    /// 한 줄에서 칠할 자리. PDFKit의 줄 상자는 글꼴에 따라 글자 크기의 0.9배에서 1.2배 넘게까지 달라서 그대로 칠하면
+    /// 위아래 줄이 붙어 보이고, 큰 글머리표가 있으면 여러 줄 높이가 된다. 그래서 세로는 글자들의 보통 상자를 따르고,
+    /// 글자 밑선에서 아래로 0.22배, 위로 0.72배까지만 칠한다(줄 상자가 알맞은 논문에서 PDF Expert가 칠하는 자리).
+    /// glyphs는 그 쪽 글자들의 실제 모양 상자(characterBounds). 순서가 page.string과 어긋나므로 자리로만 찾는다.
+    static func inkRect(of line: PDFSelection, on page: PDFPage, glyphs: [CGRect]) -> CGRect {
+        let whole = line.bounds(for: page)
+        guard let text = page.string as NSString? else { return whole }
+        let indexes = textRanges(of: line, on: page).flatMap { $0.location..<min(NSMaxRange($0), text.length) }
+            .filter { !isSpace(text.character(at: $0)) }
+        let boxes = indexes.compactMap { page.selection(for: NSRange(location: $0, length: 1))?.bounds(for: page) }
+            .filter { $0.height > 0.5 }
+        guard let bottom = median(boxes.map(\.minY)), let top = median(boxes.map(\.maxY)), top - bottom > 0.5 else { return whole }
+        // 세로로 쓴 글이나 돌아간 글자는 상자가 위아래로 흩어진다. 그런 것은 줄 상자 그대로 칠한다.
+        guard boxes.filter({ $0.midY > bottom && $0.midY < top }).count * 10 >= boxes.count * 6 else { return whole }
+        var (low, high) = (max(bottom, whole.minY), min(top, whole.maxY))
+        if let (base, size) = baseline(of: boxes, glyphs: glyphs) {
+            let (inkLow, inkHigh) = (base - 0.22 * size, base + 0.72 * size)
+            // 줄 상자가 글자보다 훨씬 작게 나오는 PDF에서는 상자에 맞추지 않는다.
+            let fits = high - low >= 0.8 * size
+            (low, high) = fits ? (max(low, inkLow), min(high, inkHigh)) : (inkLow, inkHigh)
+        }
+        return CGRect(x: whole.minX, y: low, width: whole.width, height: high - low)
+    }
+
+    /// 글자들의 밑선. 줄 상자는 큰 글머리표나 수식 때문에 위아래 줄까지 덮기도 하므로, 상자 안의 모양들 가운데
+    /// 이 글자들과 가로 자리가 가장 많이 들어맞는 높이를 고른다. 열에 넷도 안 맞으면 nil.
+    ///
+    /// 글자 크기는 폰트 속성(attributedString)으로 읽지 않는다. 읽으면 macOS가 같은 이름의 글꼴을 찾다가 "글꼴 다운로드" 창을
+    /// 띄울 수 있다. 대신 같은 밑선에 놓인 키 큰 글자(b, d, 대문자)의 높이가 크기의 0.7배인 것을 쓴다.
+    private static func baseline(of boxes: [CGRect], glyphs: [CGRect]) -> (base: CGFloat, size: CGFloat)? {
+        guard let first = boxes.first else { return nil }
+        let area = boxes.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -1, dy: -1)
+        let short = boxes.count < 8
+        // 첨자가 있는 짧은 조각의 상자는 아랫줄 글자까지 걸치므로 위아래 가장자리에 있는 모양은 뺀다.
+        let inner = short ? area.insetBy(dx: 0, dy: 0.15 * area.height) : area
+        let near = glyphs.filter { $0.height > 0.5 && $0.width > 0.1 && inner.contains(CGPoint(x: $0.midX, y: $0.midY)) }
+        // 글자마다 가로가 들어맞는 모양들의 아래 끝
+        let bottoms = boxes.map { box in
+            near.filter { $0.minX > box.minX - 0.6 && $0.maxX < box.maxX + 0.6 && $0.width > 0.3 * box.width }.map(\.minY)
+        }
+        // 목차의 점선("Behavior Clustering . . . .")은 점이 글자보다 많으므로 작은 모양은 빼고 잰다.
+        let heights = near.map(\.height).sorted()
+        guard let tallest = heights.isEmpty ? nil : heights[(heights.count - 1) * 97 / 100],
+              let height = median(heights.filter { $0 > 0.35 * tallest }) else { return nil }
+        let slack = 0.12 * height   // 소문자 높이의 0.12배 = 글자 크기의 0.06배쯤
+        func votes(_ base: CGFloat) -> Int { bottoms.filter { $0.contains { abs($0 - base) < slack } }.count }
+        let candidates = Set(bottoms.joined().map { ($0 * 2).rounded() / 2 })
+        // 짧은 조각("nⁱ")은 첨자와 본문이 비기 쉬우므로, 같은 높이에 놓인 옆 글자가 많은 쪽을 고른다.
+        func neighbors(_ base: CGFloat) -> Int {
+            glyphs.filter { abs($0.minY - base) < slack && $0.midX > area.minX - 25 * height && $0.midX < area.maxX + 25 * height }.count
+        }
+        let scored = candidates.map { (base: $0, votes: votes($0)) }, most = scored.map(\.votes).max() ?? 0
+        guard let best = scored.filter({ $0.votes * 2 >= most && (short || $0.votes == most) })
+            .map({ (base: $0.base, near: neighbors($0.base)) }).max(by: { ($0.near, $0.base) < ($1.near, $1.base) })?.base,
+              votes(best) * 5 >= boxes.count * (short ? 1 : 2) else { return nil }
+        guard let base = median(bottoms.joined().filter { abs($0 - best) < slack }) else { return nil }
+        // 고른 글이 짧으면("we") 키 큰 글자가 없을 수 있어 같은 줄의 옆 글자까지 본다.
+        let tops = glyphs.filter { abs($0.minY - base) < slack && $0.height > 0.5 && $0.width > 0.1
+            && $0.midX > area.minX - 25 * height && $0.midX < area.maxX + 25 * height && $0.height < 4 * height }
+            .map { $0.maxY - base }.filter { $0 > 0.6 * height }.sorted()
+        guard !tops.isEmpty else { return nil }
+        return (base, tops[tops.count * 17 / 20] / 0.7)
+    }
+
+    private static func median(_ values: [CGFloat]) -> CGFloat? {
+        values.isEmpty ? nil : values.sorted()[values.count / 2]
+    }
+
+    /// 색만 바꾼 새 형광펜. PDFKit은 주석의 색을 바꾸면 모양을 둥글게 다시 그리므로 네모난 것으로 바꿔 끼운다.
+    public static func recolored(_ old: PDFAnnotation, to color: NSColor) -> PDFAnnotation {
+        let new = annotation(rects: rects(of: old), color: color, author: old.userName)
+        for key in ["/NM", "/CreationDate", "/Subj", "/RC"].map(PDFAnnotationKey.init(rawValue:)) {
+            if let value = old.value(forAnnotationKey: key) { new.setValue(value, forAnnotationKey: key) }
+        }
+        new.contents = old.contents
+        new.popup = old.popup
+        return new
     }
 
     /// PDFKit의 selectionsByLine()은 한 줄을 여러 조각으로 나눠 돌려주기도 한다: "From Figure ", "3, ", "we".
     /// 조각 사이의 단어 간격은 어느 조각에도 들지 않아서 그대로 칠하면 형광펜이 단어 사이에서 끊긴다.
     /// 그래서 같은 줄에서 글자 1.5개 너비 안으로 이어지는 앞뒤 조각을 한 사각형으로 합친다. 단 사이 여백처럼 넓은 틈은 둔다.
-    public static func joinLinePieces(_ pieces: [CGRect]) -> [CGRect] {
-        pieces.reduce(into: []) { lines, r in
-            if let last = lines.last, touches(last, r, slack: 1.5 * max(last.height, r.height)) {
-                lines[lines.count - 1] = last.union(r)
+    ///
+    /// 첨자가 든 조각("j,d ∈Ni")은 아래로 길어 다음 줄과 절반 넘게 겹치기도 한다. 그래서 지금까지 합친 사각형이 아니라
+    /// 바로 앞 조각과 견주고, 높이가 거의 같거나 앞 조각의 오른쪽 끝 근처에서 이어질 때만 같은 줄로 본다(위아래로 쌓인 첨자는 글자 하나쯤 되돌아간다).
+    /// 합친 높이는 가장 넓은 조각(본문)을 따른다. 높이가 2.5배 넘게 다르면(옆에 세로로 찍힌 arXiv 표시) 잇지 않는다.
+    ///
+    /// ink는 조각마다 실제로 칠할 자리(inkRect). 같은 줄인지는 PDFKit 상자로 가리고, 칠할 높이는 가장 넓은 조각의 ink를 쓴다.
+    /// "nⁱ", "j,d ∈ N" 같은 짧은 조각은 혼자서는 줄의 밑선을 알기 어렵기 때문이다.
+    public static func joinLinePieces(_ pieces: [CGRect], ink: [CGRect]? = nil) -> [CGRect] {
+        var lines: [[CGRect]] = [], inks: [[CGRect]] = []
+        for (index, r) in pieces.enumerated() {
+            if let last = lines.last?.last, max(last.height, r.height) < 2.5 * min(last.height, r.height), touches(last, r, slack: 1.5 * max(last.height, r.height)),
+               r.minX > min(last.midX, last.maxX - min(r.height, last.height)) || abs(r.midY - last.midY) < 0.25 * min(r.height, last.height) {
+                lines[lines.count - 1].append(r)
+                inks[inks.count - 1].append(ink?[index] ?? r)
             } else {
-                lines.append(r)
+                lines.append([r])
+                inks.append([ink?[index] ?? r])
             }
         }
+        return trimmingOverlaps(zip(lines, inks).map { line, ink in
+            let whole = line.dropFirst().reduce(line[0]) { $0.union($1) }
+            let body = ink.max { $0.width < $1.width }!
+            return CGRect(x: whole.minX, y: body.minY, width: whole.width, height: body.height)
+        })
+    }
+
+    /// 한 주석 안에서도 사각형이 겹친 자리는 두 번 칠해져 진하게 보인다. 많이 겹친 사각형은 겹친 만큼 잘라 내고,
+    /// 다른 사각형에 거의 들어간 것은 뺀다. 이웃한 줄끼리 1~2pt 겹치는 것은 눈에 띄지 않아 그대로 둔다.
+    static func trimmingOverlaps(_ rects: [CGRect]) -> [CGRect] {
+        func rect(_ x0: CGFloat, _ y0: CGFloat, _ x1: CGFloat, _ y1: CGFloat) -> CGRect { CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0) }
+        var out: [CGRect] = []
+        next: for var r in rects {
+            var i = 0
+            while i < out.count {
+                let o = out[i], both = o.intersection(r)
+                guard !both.isNull, both.width > 1, both.height > 0.25 * min(o.height, r.height) else { i += 1; continue }
+                let area = both.width * both.height
+                if area >= 0.7 * r.width * r.height { continue next }
+                if area >= 0.7 * o.width * o.height { out.remove(at: i); continue }
+                // 줄 가운데 낀 키 큰 조각(문장 속 그림, 큰 기호)은 빼고 줄을 남긴다. 옆으로 자르면 줄의 반쪽이 사라진다.
+                if both.width >= 0.7 * r.width, o.width > 2 * r.width, r.height > o.height, both.height > 0.8 * o.height { continue next }
+                if both.width >= 0.7 * o.width, r.width > 2 * o.width, o.height > r.height, both.height > 0.8 * r.height { out.remove(at: i); continue }
+                if abs(o.midY - r.midY) > 0.4 * min(o.height, r.height) {
+                    // 위아래 줄: 폭이 비슷하면 가운데서 나누고, 한쪽이 훨씬 좁으면(첨자) 좁은 쪽만 자른다.
+                    let upper = o.midY > r.midY ? o : r, lower = o.midY > r.midY ? r : o
+                    let cut = upper.width * 3 < lower.width ? both.maxY : lower.width * 3 < upper.width ? both.minY : both.midY
+                    let top = rect(upper.minX, cut, upper.maxX, upper.maxY), bottom = rect(lower.minX, lower.minY, lower.maxX, cut)
+                    (out[i], r) = o.midY > r.midY ? (top, bottom) : (bottom, top)
+                } else if r.maxX > o.maxX {
+                    r = rect(o.maxX, r.minY, r.maxX, r.maxY)
+                } else {
+                    r = rect(r.minX, r.minY, o.minX, r.maxY)
+                }
+                guard r.width > 0.5, r.height > 0.5 else { continue next }
+                i += 1
+            }
+            out.append(r)
+        }
+        // 줄 간격이 좁거나 첨자가 있어 맞닿은 위아래 줄은 사이를 조금 벌린다.
+        for i in out.indices { for j in out.indices where j > i {
+            let (up, down) = out[i].midY > out[j].midY ? (i, j) : (j, i)
+            let (a, b) = (out[up], out[down]), space = 0.08 * min(a.height, b.height), lack = space - (a.minY - b.maxY)
+            guard lack > 0.01, a.midY - b.midY > 0.4 * min(a.height, b.height), min(a.maxX, b.maxX) - max(a.minX, b.minX) > 1 else { continue }
+            guard lack < 0.4 * min(a.height, b.height) else { continue }
+            out[up] = rect(a.minX, a.minY + lack / 2, a.maxX, a.maxY)
+            out[down] = rect(b.minX, b.minY, b.maxX, b.maxY - lack / 2)
+        } }
+        return out
     }
 
     /// 선택 양 끝이 단어 중간이면 단어 끝까지 넓히고, 앞뒤 공백은 뺀다.
@@ -170,7 +339,7 @@ public enum Highlights {
     /// 줄 사각형들(페이지 좌표)로 /Highlight 주석 하나를 만든다.
     static func annotation(rects: [CGRect], color: NSColor, author: String?) -> PDFAnnotation {
         let bounds = rects.dropFirst().reduce(rects[0]) { $0.union($1) }
-        let annotation = PDFAnnotation(bounds: bounds, forType: .highlight, withProperties: nil)
+        let annotation = SquareHighlight(bounds: bounds, forType: .highlight, withProperties: nil)
         annotation.color = color
         // PDFKit의 quadrilateralPoints는 주석 bounds 원점 기준 좌표다.
         annotation.quadrilateralPoints = rects.flatMap { r -> [NSValue] in

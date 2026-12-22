@@ -332,8 +332,85 @@ let pieces = [CGRect(x: 63.76, y: 347.48, width: 44.62, height: 8.74), CGRect(x:
               CGRect(x: 118.97, y: 347.48, width: 10.60, height: 8.74), CGRect(x: 53.80, y: 336.52, width: 241.80, height: 8.74),
               CGRect(x: 318.00, y: 336.52, width: 240.20, height: 8.74)]
 let joinedLines = Highlights.joinLinePieces(pieces)
-check(joinedLines.count == 3 && joinedLines[0] == pieces[0].union(pieces[2]),
+let wholeLine = pieces[0].union(pieces[2])
+check(joinedLines.count == 3 && abs(joinedLines[0].minX - wholeLine.minX) < 0.01 && abs(joinedLines[0].maxX - wholeLine.maxX) < 0.01
+        && abs(joinedLines[0].minY - wholeLine.minY) < 0.01 && abs(joinedLines[0].maxY - wholeLine.maxY) < 0.01,
       "한 줄 조각은 단어 사이까지 한 사각형으로, 다음 줄·옆 단은 따로 (\(joinedLines.count)개)")
+
+// 실제 논문의 "nij,d ∈ Nid via multi-label … node" 줄과 다음 줄 "labels and descriptions.". 첨자 조각이 다음 줄까지 내려온다.
+let scripts = [CGRect(x: 70.9, y: 283.0, width: 9.4, height: 12.6), CGRect(x: 77.4, y: 275.2, width: 36.8, height: 20.4),
+               CGRect(x: 110.1, y: 280.4, width: 179.0, height: 15.4), CGRect(x: 70.9, y: 268.4, width: 104.9, height: 14.2)]
+let scriptLines = Highlights.joinLinePieces(scripts)
+check(scriptLines.count == 2 && abs(scriptLines[1].maxX - 175.8) < 0.01 && abs(scriptLines[1].minY - 268.4) < 0.01
+        && abs(scriptLines[0].maxX - 289.1) < 0.01 && scriptLines[0].minY > scriptLines[1].maxY,
+      "첨자가 있는 줄이 다음 줄과 합쳐지지 않음: 고른 곳까지만 칠함 (\(scriptLines))")
+check(Highlights.joinLinePieces([scripts[0], scripts[1], scripts[3]]).count == 2, "첨자 조각으로 끝난 줄도 다음 줄과 따로")
+
+// 겹친 자리는 두 번 칠해져 진해지므로: 줄에 들어간 첨자는 빼고, 첨자 때문에 길어진 줄은 다음 줄과 나눈다
+let tall = Highlights.joinLinePieces([CGRect(x: 317, y: 341, width: 241, height: 15), CGRect(x: 317, y: 336, width: 241, height: 9)])
+check(tall.count == 2 && tall[0].minY > tall[1].maxY + 0.3, "많이 겹친 위아래 줄은 사이가 보이게 나눔 (\(tall))")
+check(Highlights.joinLinePieces([CGRect(x: 111, y: 570, width: 3, height: 6), CGRect(x: 105, y: 562, width: 189, height: 14)]).count == 1,
+      "다른 사각형 안에 든 첨자는 따로 칠하지 않음")
+
+// 네모난 모양이 저장·색 바꾸기 뒤에도 남는지: 첫 사각형의 네 모서리가 칠해져 있어야 한다(PDFKit 기본은 둥글어서 모서리가 하얗다).
+func cornersPainted(_ page: PDFPage) -> Bool {
+    guard let h = page.annotations.first(where: Highlights.isHighlight), let r = Highlights.rects(of: h).first else { return false }
+    let k: CGFloat = 8, w = Int(r.width * k), high = Int(r.height * k)
+    guard let c = CGContext(data: nil, width: w, height: high, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let data = c.data else { return false }
+    c.setFillColor(.white); c.fill(CGRect(x: 0, y: 0, width: w, height: high))
+    c.scaleBy(x: k, y: k); c.translateBy(x: -r.minX, y: -r.minY)
+    page.draw(with: .mediaBox, to: c)
+    let p = data.assumingMemoryBound(to: UInt8.self)
+    return [(3, 3), (w - 4, 3), (3, high - 4), (w - 4, high - 4)].allSatisfy { x, y in
+        let i = y * c.bytesPerRow + x * 4
+        return min(p[i], p[i + 1], p[i + 2]) < 235
+    }
+}
+let squareDoc = PDFDocument(url: sourceURL)!, squarePage = squareDoc.page(at: 0)!
+for h in squarePage.annotations where Highlights.isHighlight(h) { squarePage.removeAnnotation(h) }
+let squareText = squarePage.selection(for: NSRange(location: 30, length: 220))!
+let squareNew = Highlights.make(from: squareText, color: yellow)[0]
+squareNew.annotation.contents = "note"
+squarePage.addAnnotation(squareNew.annotation)
+func reopened(_ document: PDFDocument) -> PDFDocument {   // 앱(PMDocument)이 여는 것과 같게
+    let again = PDFDocument(data: document.dataRepresentation()!)!
+    again.delegate = SquareHighlightReader.shared
+    return again
+}
+let squareSaved = reopened(squareDoc), savedPage = squareSaved.page(at: 0)!
+let (cornersNew, cornersSaved) = (cornersPainted(squarePage), cornersPainted(savedPage))
+check(cornersNew && cornersSaved, "형광펜은 네모이고 저장하고 다시 열어도 네모 (새것 \(cornersNew), 다시 연 것 \(cornersSaved))")
+let beforeColor = savedPage.annotations.first(where: Highlights.isHighlight)!
+let afterColor = Highlights.recolored(beforeColor, to: green)
+savedPage.removeAnnotation(beforeColor); savedPage.addAnnotation(afterColor)
+let recoloredDoc = reopened(squareSaved), recoloredPage = recoloredDoc.page(at: 0)!
+check(cornersPainted(recoloredPage) && recoloredPage.annotations.first(where: Highlights.isHighlight)?.color.hexString == "#A8E6A1"
+        && afterColor.contents == "note", "색을 바꿔도 네모이고 메모가 남음")
+let picture = CGRect(x: 204, y: 152, width: 30, height: 38), pictureLine = CGRect(x: 62, y: 157, width: 232, height: 8)
+check(Highlights.joinLinePieces([picture, pictureLine]) == [pictureLine] && Highlights.joinLinePieces([pictureLine, picture]) == [pictureLine],
+      "문장 속 그림이 있어도 그 줄은 끝에서 끝까지 칠함")
+// 목차 줄: 점이 글자보다 많아도 글자 높이만큼 칠한다
+let dotsText = NSAttributedString(string: "Behavior Clustering " + String(repeating: ". ", count: 60), attributes: [.font: NSFont(name: "Times-Roman", size: 10)!])
+let dotsData = NSMutableData(); var dotsBox = CGRect(x: 0, y: 0, width: 612, height: 100)
+let dotsContext = CGContext(consumer: CGDataConsumer(data: dotsData)!, mediaBox: &dotsBox, nil)!
+dotsContext.beginPDFPage(nil); dotsContext.textPosition = CGPoint(x: 60, y: 50)
+CTLineDraw(CTLineCreateWithAttributedString(dotsText), dotsContext); dotsContext.endPDFPage(); dotsContext.closePDF()
+let dotsDoc = PDFDocument(data: dotsData as Data)!, dotsPage = dotsDoc.page(at: 0)!
+let dotsRect = Highlights.make(from: dotsPage.selection(for: NSRange(location: 0, length: dotsPage.numberOfCharacters))!, color: yellow).first
+    .map { Highlights.rects(of: $0.annotation)[0] } ?? .zero
+check(dotsRect.height > 7 && dotsRect.height < 11, "점선이 많은 목차 줄도 글자 높이로 칠함 (\(dotsRect.height))")
+// 예전 버전이 둥글게 저장한 형광펜
+let roundDoc = PDFDocument(url: sourceURL)!, roundPage = roundDoc.page(at: 0)!
+let round = PDFAnnotation(bounds: squareNew.annotation.bounds, forType: .highlight, withProperties: nil)
+round.color = yellow
+round.quadrilateralPoints = squareNew.annotation.quadrilateralPoints
+roundPage.addAnnotation(round)
+let roundAgain = reopened(roundDoc)
+check(!cornersPainted(roundPage) && cornersPainted(roundAgain.page(at: 0)!), "예전에 둥글게 저장된 형광펜도 열면 네모로 보임")
+let squareRects = Highlights.rects(of: squareNew.annotation)
+let bands = zip(squareRects, squareRects.dropFirst()).filter { $0.minY < $1.maxY && $0.minX < $1.maxX && $1.minX < $0.maxX }
+check(squareRects.count > 1 && bands.isEmpty, "여러 줄을 칠하면 줄 사이가 보임 (\(squareRects.count)줄 중 붙은 곳 \(bands.count))")
 
 // 형광펜 말고 다른 주석: 밑줄은 줄 사각형, 펜은 실제 선 근처, 메모는 bounds로 판정. 링크는 제외
 let markDoc = PDFDocument(url: sourceURL)!
