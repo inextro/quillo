@@ -40,8 +40,17 @@ PDF 탭 오른쪽에서 지금 읽는 논문에 대해 Claude와 대화한다. �
   - AC: 숨은 표시가 화면과 Copy에서 빠지고, 쪽 링크에 근거가 담긴다. 답이 오는 중의 덜 온 표시도 보이지 않는다. (pmcheck `--claude-preview`)
   - AC: 근거를 확인하지 못한 인용과 근거 없는 인용은 흐린 글자이고 누를 수 없다. 예전 답은 그대로 링크. (pmcheck `--claude-preview`)
   - AC: 실제 논문에 물어서 근거를 누르면 그 문장이 선택된다. (수동; 2026-12-21 ConvNeXt 논문에 Sonnet으로 3번 물어 근거 25개 중 24개가 그 쪽에서, 1개는 앞 쪽에서 찾아짐. 앱에서 누르는 확인은 아직)
-- 입력 상자 아래에 모델과 effort(예: `Sonnet 5.5 · High`)를 고르는 메뉴가 있다. 기본 모델은 Sonnet, effort 기본은
-  `~/.claude/settings.json`의 `effortLevel`. 마지막에 고른 것을 기억한다. 모델 버전은 CLI가 알려 준 실제 모델 ID로 보인다. [결정]
+- 입력 상자 아래에 모델과 effort(예: `Opus 5.6 · Medium`)를 고르는 메뉴가 있다. 기본은 Opus·Medium이다(2026-12-22 정민 지시.
+  예전에는 Sonnet과 Claude Code 설정의 `effortLevel`). 마지막에 고른 것을 기억한다. 모델 버전은 CLI가 알려 준 실제 모델 ID로 보인다. [결정]
+  - 메뉴는 성능순으로 Fable·Opus·Sonnet·Haiku 네 줄 고정이고, 줄마다 CLI가 지금 그 이름으로 돌리는 모델의 버전을 보인다. 이전 버전 줄은 따로 두지 않는다. [결정] (2026-12-22)
+  - 패널과 모델 메뉴를 열 때 CLI에서 모델 목록을 읽는다(`initialize` 제어 요청. 질문을 보내지 않아 사용량이 들지 않는다). 질문할 때는 별칭이 아니라 화면에 보인 모델 ID를 그대로 넘긴다. 목록을 못 읽으면 별칭으로 넘긴다. [결정] (2026-12-22)
+    이유: 5.6이 나온 날 별칭만 넘기고 지난번 답의 모델 이름을 보였더니, 무엇이 답하는지 화면으로 알 수 없었다. 보이는 모델이 답하는 모델이어야 한다.
+  - 새 Claude Code가 나왔으면 모델 메뉴 안에만 안내와 **Update** 버튼을 보인다(팝업·배지 없음). 새 모델이 들어 있으면 `New models: Opus 5.6, Sonnet 5.6`, 아니면 `Claude Code update available`과 `No new models`. 변경 기록을 못 읽어 모르면 새 모델 얘기를 하지 않는다. [결정] (2026-12-22)
+    - 하루 한 번 npm 배포 태그와 GitHub의 Claude Code 변경 기록을 읽어 판단한다. Homebrew 기본 cask와 `autoUpdatesChannel: stable`은 stable 버전과 비교한다. [가정]
+    - Update를 눌렀을 때만 `claude update`를 실행하고, 끝나면 모델 목록을 다시 읽는다. 버전이 오르지 않으면 터미널에서 하라고 알린다. [결정]
+      이유: 터미널에서도 쓰는 도구라 몰래 바꾸지 않는다.
+  - AC: 별칭의 모델 ID를 읽고, 보인 ID를 넘기고, 업데이트하면 목록이 새 모델로 바뀐다. 새 모델·단순 업데이트·모름·최신을 구분한다. (pmcheck, 가짜 claude)
+  - AC: 안내의 네 상태가 밝은·어두운 모드에서 잘리지 않는다. (pmcheck `--claude-preview`)
 - 입력 상자 바로 위에 **Instructions for Claude** 버튼. 비어 있으면 `· Off`. 자유 글 그대로 적고 모든 논문에 쓰인다. [결정]
 - AC: 밝은·어두운 모드에서 패널이 깨지지 않는다. (pmcheck `--claude-preview`)
 

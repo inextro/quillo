@@ -35,22 +35,38 @@ public enum ClaudeLocator {
             .split(separator: "\n").first.map(String.init)
     }
 
-    static func run(_ executable: URL, _ arguments: [String], timeout: TimeInterval) -> String? {
+    static func run(_ executable: URL, _ arguments: [String], timeout: TimeInterval, input: String? = nil,
+                    workingDirectory: URL? = nil, environment: [String: String] = ClaudeEnvironment.make()) -> String? {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
-        process.environment = ClaudeEnvironment.make()
+        process.environment = environment
+        if let workingDirectory, FileManager.default.fileExists(atPath: workingDirectory.path) {
+            process.currentDirectoryURL = workingDirectory
+        }
         let out = Pipe()
         process.standardOutput = out
         process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
+        let stdin = input.map { _ in Pipe() }
+        if let stdin {
+            // 읽기 전에 끝난 프로세스에 써도 SIGPIPE로 앱이 죽지 않게 한다.
+            _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+            process.standardInput = stdin
+        } else {
+            process.standardInput = FileHandle.nullDevice
+        }
         do { try process.run() } catch { return nil }
-        let deadline = DispatchTime.now() + timeout
-        let done = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in done.signal() }
+        // 출력을 붙든 채 멈춘 프로세스도 제한 시간에 끊는다.
+        let kill = DispatchWorkItem { if process.isRunning { process.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: kill)
+        if let stdin, let input {
+            try? stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8))
+            try? stdin.fileHandleForWriting.close()
+        }
         let data = out.fileHandleForReading.readDataToEndOfFile()
-        if done.wait(timeout: deadline) == .timedOut { process.terminate(); return nil }
-        guard process.terminationStatus == 0 else { return nil }
+        process.waitUntilExit()
+        kill.cancel()
+        guard process.terminationReason == .exit, process.terminationStatus == 0 else { return nil }
         let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
         return text?.isEmpty == false ? text : nil
     }
@@ -73,32 +89,32 @@ public enum ClaudeEnvironment {
 
 /// 패널에서 고르는 모델과 effort. CLI에 그대로 넘기는 값이다.
 public enum ClaudeModel: String, CaseIterable, Codable, Sendable {
-    case sonnet, opus, haiku, fable
-    public static let `default`: ClaudeModel = .sonnet
+    /// 성능이 좋은 순서. 메뉴도 이 순서로 보인다.
+    case fable, opus, sonnet, haiku
+    public static let `default`: ClaudeModel = .opus
     public var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
 
-    /// 지금 이 별칭이 가리키는 모델 ID(2026-11 기준). 실제로 돌려 본 뒤에는 CLI가 알려 준 ID로 바꿔 쓴다.
+    /// 이 별칭이 가리키던 모델 ID(2026-12 기준). CLI가 알려 준 ID를 아직 모를 때 이름을 보이는 데만 쓴다.
     public var knownID: String {
         switch self {
-        case .sonnet: "claude-sonnet-5-5"
-        case .opus: "claude-opus-5-5"
+        case .sonnet: "claude-sonnet-5-6"
+        case .opus: "claude-opus-5-6"
         case .haiku: "claude-haiku-5-5"
         case .fable: "claude-fable-5-2"
         }
     }
 
-    /// "claude-sonnet-5-5" → "Sonnet 5.5". 꼴이 다르면 nil.
+    /// "claude-sonnet-5-5" → "Sonnet 5.5", "claude-opus-5" → "Opus 5"(뒤의 날짜는 버전이 아니다). 꼴이 다르면 nil.
     public static func displayName(of id: String) -> String? {
-        guard let m = id.range(of: #"claude-([a-z]+)-(\d+)-(\d+)"#, options: .regularExpression) else { return nil }
+        guard let m = id.range(of: #"claude-[a-z]+-\d{1,2}(?!\d)(-\d{1,2}(?!\d))?"#, options: .regularExpression) else { return nil }
         let parts = id[m].split(separator: "-")
-        guard parts.count == 4 else { return nil }
-        let name = parts[1].prefix(1).uppercased() + parts[1].dropFirst()
-        return "\(name) \(parts[2]).\(parts[3])"
+        return "\(parts[1].prefix(1).uppercased() + parts[1].dropFirst()) \(parts[2...].joined(separator: "."))"
     }
 }
 
 public enum ClaudeEffort: String, CaseIterable, Codable, Sendable {
     case low, medium, high, xhigh, max
+    public static let `default`: ClaudeEffort = .medium
     public var title: String { rawValue }
     /// 메뉴·버튼에 보이는 이름.
     public var label: String {
@@ -109,15 +125,6 @@ public enum ClaudeEffort: String, CaseIterable, Codable, Sendable {
         case .xhigh: "Extra High"
         case .max: "Max"
         }
-    }
-
-    /// Claude Code 설정(~/.claude/settings.json)의 effortLevel. `--effort`를 주지 않으면 이 값으로 돈다.
-    public static func userDefault(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> ClaudeEffort? {
-        let url = home.appendingPathComponent(".claude/settings.json")
-        guard let data = try? Data(contentsOf: url),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let level = obj["effortLevel"] as? String else { return nil }
-        return ClaudeEffort(rawValue: level)
     }
 }
 
@@ -130,7 +137,7 @@ public enum ClaudeCommand {
         case resume(String)
     }
 
-    public static func arguments(session: Session, model: ClaudeModel?, effort: ClaudeEffort?,
+    public static func arguments(session: Session, model: ClaudeModel?, modelID: String? = nil, effort: ClaudeEffort?,
                                  systemPromptFile: URL) -> [String] {
         var args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                     "--input-format", "stream-json",
@@ -144,7 +151,8 @@ public enum ClaudeCommand {
         case .new(let id): args += ["--session-id", id]
         case .resume(let id): args += ["--resume", id]
         }
-        if let model { args += ["--model", model.rawValue] }
+        // 정확한 ID를 알면 그대로 넘긴다(화면에 보인 모델이 답하게). 모르면 별칭.
+        if let name = modelID ?? model?.rawValue { args += ["--model", name] }
         if let effort { args += ["--effort", effort.rawValue] }
         return args
     }

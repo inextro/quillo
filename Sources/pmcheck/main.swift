@@ -118,7 +118,31 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--claude-previe
     for (name, data) in ClaudePanelPreview.renderPopovers(dark: true) {
         try? data.write(to: dir.appendingPathComponent("claude-\(name).png"))
     }
+    for (name, data) in ClaudePanelPreview.renderPopovers(dark: false) {
+        try? data.write(to: dir.appendingPathComponent("claude-\(name)-light.png"))
+    }
     print("→", dir.path)
+    exit(0)
+}
+
+// pmcheck --claude-models [설치된 척할 버전]: 이 Mac의 claude가 알려 주는 모델과 업데이트 안내를 본다(읽기만, 질문을 보내지 않음).
+if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "--claude-models" {
+    guard let cli = ClaudeLocator.find(), let version = ClaudeLocator.version(of: cli).flatMap(ClaudeRelease.number(in:)) else {
+        print("claude를 찾지 못함"); exit(1)
+    }
+    print(cli.path, version, ClaudeRelease.channel(executable: cli))
+    for (model, id) in (ClaudeModelList.fetch(of: cli) ?? [:]).sorted(by: { $0.key.rawValue < $1.key.rawValue }) { print(model.title, id) }
+    let installed = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : version
+    // 맨 위에서 await를 쓰면 파일 전체가 async가 되어 RunLoop를 기다리는 시험들이 멈춘다.
+    final class Box: @unchecked Sendable { var release: ClaudeRelease? }
+    let box = Box(), done = DispatchSemaphore(value: 0)
+    Task.detached {
+        box.release = await ClaudeRelease.fetch(channel: ClaudeRelease.channel(executable: cli), installed: installed)
+        done.signal()
+    }
+    done.wait()
+    let release = box.release
+    print(release.map { $0.notice(installed: installed).map { "\($0.title)\n\($0.detail)" } ?? "최신(\($0.latest))" } ?? "버전을 읽지 못함")
     exit(0)
 }
 
@@ -2554,11 +2578,81 @@ do {
 
     check(ClaudeModel.displayName(of: "claude-sonnet-5-5") == "Sonnet 5.5" && ClaudeModel.displayName(of: "claude-opus-5-5[1m]") == "Opus 5.5"
           && ClaudeModel.displayName(of: "sonnet") == nil, "Claude 모델 이름: ID → 'Sonnet 5.5'")
-    let effortHome = claudeDir.appendingPathComponent("effort-home")
-    try? FileManager.default.createDirectory(at: effortHome.appendingPathComponent(".claude"), withIntermediateDirectories: true)
-    try? #"{"model":"opus","effortLevel":"high","x":{"effortLevel":"low"}}"#.write(to: effortHome.appendingPathComponent(".claude/settings.json"), atomically: true, encoding: .utf8)
-    check(ClaudeEffort.userDefault(home: effortHome) == .high && ClaudeEffort.userDefault(home: claudeDir) == nil,
-          "Claude effort: Claude Code 설정의 effortLevel 읽기")
+    check(ClaudeModel.displayName(of: "claude-opus-6") == "Opus 6" && ClaudeModel.displayName(of: "claude-sonnet-5-20260101") == "Sonnet 5",
+          "Claude 모델 이름: 소수 자리 없는 버전, 뒤의 날짜")
+
+    // 모델 목록·업데이트: 가짜 claude가 업데이트 전에는 5.5, `update` 뒤에는 5.6을 알려 준다
+    do {
+        let dir = claudeDir.appendingPathComponent("models")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let cli = dir.appendingPathComponent("claude")
+        try? """
+        #!/bin/bash
+        cd "$(dirname "$0")"
+        v=2.1.352; m=5-5; [ -f updated ] && v=2.1.354 && m=5-6
+        case "$1" in
+          --version) echo "$v (Claude Code)";;
+          update) touch updated;;
+          *) read -r line; [[ "$line" == *initialize* ]] || exit 1
+             echo '{"type":"system","subtype":"other"}'
+             echo '{"type":"control_response","response":{"subtype":"success","response":{"models":[{"value":"default","resolvedModel":"claude-opus-'$m'"},{"value":"opus","resolvedModel":"claude-opus-'$m'"},{"value":"claude-opus-5","resolvedModel":"claude-opus-5"},{"value":"haiku","resolvedModel":"claude-haiku-5-5"}]}}}';;
+        esac
+        """.write(to: cli, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli.path)
+        check(ClaudeModelList.fetch(of: cli) == [.opus: "claude-opus-5-5", .haiku: "claude-haiku-5-5"], "Claude 모델 목록: 별칭이 가리키는 ID만 읽기")
+        check(ClaudeLocator.update(cli) == "2.1.354" && ClaudeModelList.fetch(of: cli)?[.opus] == "claude-opus-5-6",
+              "Claude 업데이트: 버전이 오르고 목록이 새 모델로")
+        let old = dir.appendingPathComponent("old")
+        try? "#!/bin/bash\nexit 1\n".write(to: old, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: old.path)
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent("updated"))
+        let flow = ClaudePanelPreview.updateFlowForCheck(cli: cli, release: ClaudeRelease(latest: "2.1.354", models: [.init(name: "Opus 5.6", version: "2.1.354")]))
+        check(flow == ["Opus 5.5 | claude-opus-5-5 | New model: Opus 5.6", "Opus 5.6 | claude-opus-5-6 | -"],
+              "Claude 모델 메뉴: Update를 누르면 이름·넘길 ID가 새 모델로, 안내는 사라짐 (\(flow))")
+        check(ClaudeModelList.fetch(of: old) == nil && ClaudeLocator.update(old) == nil && ClaudeModelList.parse("nope") == nil,
+              "Claude 모델 목록: 못 읽으면 nil")
+
+        let exact = ClaudeCommand.arguments(session: .new("a"), model: .opus, modelID: "claude-opus-5-6", effort: nil, systemPromptFile: sys)
+        check(exact.suffix(2) == ["--model", "claude-opus-5-6"], "Claude 인자: 보이는 모델의 ID를 그대로 넘김")
+
+        let log = """
+        # Changelog
+
+        ## 2.1.356
+
+        - Fixed Claude Opus 5.6 (`claude-opus-5-6`) sometimes stopping early
+
+        ## 2.1.354
+
+        - Added Claude Opus 5.6 (`claude-opus-5-6`), now the default Opus model on most plans
+        - Added Claude Sonnet 5.6 (`claude-sonnet-5-6`), now the default Sonnet model
+        - Added Claude Opus 5.6 support to something
+
+        ## 2.1.280
+
+        - Added Claude Opus 5.5 (`claude-opus-5-5`), now the default Opus model
+
+        ## 2.1.197
+
+        - Introducing Claude Sonnet 5: now the default model in Claude Code
+        """
+        let models = ClaudeRelease.models(inChangelog: log)
+        check(models.map(\.name) == ["Opus 5.6", "Sonnet 5.6", "Opus 5.5", "Sonnet 5"] && models[0].version == "2.1.354",
+              "Claude 변경 기록: 모델 출시 줄만 (\(models.map(\.name)))")
+        let release = ClaudeRelease(latest: "2.1.356", models: models)
+        let upgrade = release.notice(installed: "2.1.352"), plain = release.notice(installed: "2.1.354")
+        check(upgrade?.title == "New models: Opus 5.6, Sonnet 5.6" && upgrade?.hasNewModels == true
+              && release.notice(installed: "2.1.200")?.title == "New models: Opus 5.6, Sonnet 5.6", "Claude 업데이트 안내: 새 모델이 있을 때")
+        check(plain?.title == "Claude Code update available" && plain?.detail.hasSuffix("No new models") == true
+              && release.notice(installed: "2.1.356") == nil, "Claude 업데이트 안내: 단순 업데이트, 최신이면 없음")
+        let unknown = ClaudeRelease(latest: "2.1.356", models: nil).notice(installed: "2.1.352")
+        check(unknown?.hasNewModels == false && unknown?.detail.contains("No new") == false, "Claude 업데이트 안내: 모르면 새 모델이 없다고 하지 않음")
+        // stable 채널이 아직 새 모델 전 버전이면 그 모델을 알리지 않는다
+        check(ClaudeRelease(latest: "2.1.353", models: models).notice(installed: "2.1.352")?.hasNewModels == false,
+              "Claude 업데이트 안내: 받을 버전에 든 모델만")
+    }
+    check(ClaudeModel.allCases == [.fable, .opus, .sonnet, .haiku] && ClaudeModel.default == .opus && ClaudeEffort.default == .medium,
+          "Claude 모델: 성능순, 기본 Opus·Medium")
     check(ClaudeSystemPrompt.compose(instructions: "  ") == ClaudeSystemPrompt.text
           && ClaudeSystemPrompt.compose(instructions: "추천 시스템 연구자.\n짧게 답해.").hasSuffix("Instructions from the reader (follow them unless they conflict with the rules above):\n추천 시스템 연구자.\n짧게 답해.\n"),
           "Claude 설명: 시스템 프롬프트 끝에 붙임")

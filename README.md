@@ -56,6 +56,7 @@ standard annotations, so they show up in PDF Expert on iPad and in other PDF rea
   the page you are looking at, so "this figure" means the one on screen, and selected text (hold `C` while dragging
   to select without highlighting) is sent with your question. Paste images into the question, pick the
   model and effort, and write **Instructions for Claude** that apply to every paper.
+  The model menu always lists the current Claude models and offers an update when Claude Code has one.
   Requires [Claude Code](https://claude.com/claude-code); conversations unused for 30 days are deleted.
 - **Customizable keyboard shortcuts** in **Settings → Shortcuts** (`⌘,`).
 - **Picks up where you left off.** Reopens the papers you had open, at the page you were reading.

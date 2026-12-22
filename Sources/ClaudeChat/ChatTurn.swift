@@ -68,6 +68,8 @@ public final class ChatTurn: @unchecked Sendable {
         /// 화면에 남길 질문.
         public var userMessage: ChatMessage
         public var model: ClaudeModel?
+        /// 화면에 보인 모델의 정확한 ID. 있으면 별칭 대신 이것을 넘긴다.
+        public var modelID: String?
         public var effort: ClaudeEffort?
         /// 논문 본문. Claude가 `[[NEED p.X-Y]]`로 요청한 쪽을 여기서 꺼내 보낸다.
         public var context: PaperContext?
@@ -210,7 +212,7 @@ public final class ChatTurn: @unchecked Sendable {
                                                             text: ClaudeSystemPrompt.compose(instructions: env.instructions)) }
         catch { return finish(.failed(.other("system.md: \(error.localizedDescription)"))) }
         let args = ClaudeCommand.arguments(session: fresh ? .new(session.sessionID) : .resume(session.sessionID),
-                                           model: request.model, effort: request.effort,
+                                           model: request.model, modelID: request.modelID, effort: request.effort,
                                            systemPromptFile: systemPrompt)
         let options = ClaudeRun.Options(executable: env.executable, arguments: args,
                                         input: ChatInput.jsonLine(input ?? (extraInput + (fresh ? request.firstInput : request.followUpInput))),

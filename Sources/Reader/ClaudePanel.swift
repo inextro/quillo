@@ -49,26 +49,29 @@ enum ClaudeShared {
         set { UserDefaults.standard.set(newValue, forKey: instructionsKey); changed() }
     }
 
-    /// 마지막에 고른 모델(기본 Sonnet).
+    /// 마지막에 고른 모델(기본 Opus).
     static var model: ClaudeModel {
         get { UserDefaults.standard.string(forKey: modelKey).flatMap(ClaudeModel.init(rawValue:)) ?? .default }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: modelKey); changed() }
     }
 
-    /// 마지막에 고른 effort. 고른 적이 없으면 Claude Code 설정의 effortLevel(없으면 Medium). 늘 명시해서 넘긴다.
+    /// 마지막에 고른 effort. 고른 적이 없으면 Medium. 늘 명시해서 넘긴다.
     static var effort: ClaudeEffort {
         get {
             UserDefaults.standard.string(forKey: effortKey).flatMap(ClaudeEffort.init(rawValue:))
-                ?? ClaudeEffort.userDefault() ?? .medium
+                ?? .default
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: effortKey); changed() }
     }
 
     private static let modelIDsKey = "claudeModelIDs"
 
-    /// 별칭(sonnet)이 실제로 가리킨 모델 ID. 돌려 본 적이 없으면 알려진 값.
+    /// 이번에 켠 뒤 CLI가 알려 준, 지금 별칭이 가리키는 모델 ID. 질문할 때 이 값을 그대로 넘겨 보이는 모델이 답하게 한다.
+    static private(set) var liveIDs: [ClaudeModel: String] = [:]
+
+    /// 별칭(sonnet)이 가리키는 모델 ID: CLI의 지금 목록 > 지난번에 안 것 > 알려진 값.
     static func modelID(for model: ClaudeModel) -> String {
-        (UserDefaults.standard.dictionary(forKey: modelIDsKey)?[model.rawValue] as? String) ?? model.knownID
+        liveIDs[model] ?? (UserDefaults.standard.dictionary(forKey: modelIDsKey)?[model.rawValue] as? String) ?? model.knownID
     }
 
     /// "Sonnet 5.5"
@@ -83,6 +86,102 @@ enum ClaudeShared {
         ids[model.rawValue] = id
         UserDefaults.standard.set(ids, forKey: modelIDsKey)
         changed()
+    }
+
+    // MARK: 모델 목록과 Claude Code 업데이트
+
+    /// 미리보기·검사에서는 CLI를 실행하거나 네트워크를 쓰지 않는다.
+    static var offline = false
+    private static var modelsFetchedAt: Date?
+    private static var modelsWaiting: [() -> Void]?
+
+    /// CLI에서 지금 모델 목록과 버전을 읽는다(질문을 보내지 않음). `maxAge`초 안에 읽었으면 그대로 쓴다.
+    static func refreshModels(maxAge: TimeInterval = 600, _ completion: @escaping () -> Void = {}) {
+        if offline { return completion() }
+        if modelsWaiting != nil { modelsWaiting!.append(completion); return }
+        if let at = modelsFetchedAt, Date().timeIntervalSince(at) < maxAge { return completion() }
+        modelsWaiting = [completion]
+        executable { url in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let ids = url.flatMap { ClaudeModelList.fetch(of: $0, workingDirectory: ChatSessionStore.defaultDirectory) }
+                let found = url.flatMap { ClaudeLocator.version(of: $0) }
+                DispatchQueue.main.async {
+                    modelsFetchedAt = Date()
+                    version = found ?? version
+                    // 못 읽었으면 비워서 별칭으로 넘긴다.
+                    liveIDs = ids ?? [:]
+                    var saved = UserDefaults.standard.dictionary(forKey: modelIDsKey) ?? [:]
+                    for (model, id) in liveIDs { saved[model.rawValue] = id }
+                    UserDefaults.standard.set(saved, forKey: modelIDsKey)
+                    changed()
+                    let waiting = modelsWaiting ?? []
+                    modelsWaiting = nil
+                    waiting.forEach { $0() }
+                    if let url { checkRelease(url) }
+                }
+            }
+        }
+    }
+
+    /// 질문하기 전: 이번에 켠 뒤 목록을 읽은 적이 없으면 읽고 나서, 있으면 바로. 오래됐으면 뒤에서 새로 읽는다.
+    static func modelsReady(_ completion: @escaping () -> Void) {
+        if modelsFetchedAt == nil { return refreshModels(completion) }
+        completion()
+        refreshModels()
+    }
+
+    private static let releaseKey = "claudeRelease", releaseCheckedKey = "claudeReleaseCheckedAt"
+    static var release: ClaudeRelease? = UserDefaults.standard.data(forKey: releaseKey)
+        .flatMap { try? JSONDecoder().decode(ClaudeRelease.self, from: $0) }
+    private static var checkingRelease = false
+
+    /// 업데이트할 것이 있으면 모델 메뉴에 보일 안내.
+    static var updateNotice: ClaudeRelease.Notice? {
+        guard let installed = version.flatMap(ClaudeRelease.number(in:)) else { return nil }
+        return release?.notice(installed: installed)
+    }
+
+    /// 하루에 한 번 새 Claude Code가 나왔는지 본다(변경 기록을 못 읽었으면 한 시간 뒤 다시).
+    private static func checkRelease(_ executable: URL) {
+        guard !checkingRelease, let installed = version.flatMap(ClaudeRelease.number(in:)) else { return }
+        let age = (UserDefaults.standard.object(forKey: releaseCheckedKey) as? Date).map { Date().timeIntervalSince($0) } ?? .infinity
+        let incomplete = updateNotice != nil && release?.models == nil
+        guard age < 0 || age > (incomplete ? 3600 : 86400) else { return }
+        checkingRelease = true
+        Task { @MainActor in
+            let found = await ClaudeRelease.fetch(channel: ClaudeRelease.channel(executable: executable), installed: installed)
+            checkingRelease = false
+            guard let found else { return }
+            release = found
+            UserDefaults.standard.set(try? JSONEncoder().encode(found), forKey: releaseKey)
+            UserDefaults.standard.set(Date(), forKey: releaseCheckedKey)
+            changed()
+        }
+    }
+
+    enum UpdateState { case idle, updating, failed }
+    static var updateState = UpdateState.idle
+
+    /// 사용자가 Update를 눌렀을 때만 `claude update`를 실행하고, 끝나면 모델 목록을 다시 읽는다.
+    static func updateCLI() {
+        guard updateState != .updating, !offline else { return }
+        updateState = .updating
+        changed()
+        executable { url in
+            guard let url else { updateState = .failed; return changed() }
+            let before = version.flatMap(ClaudeRelease.number(in:)) ?? "0"
+            DispatchQueue.global(qos: .userInitiated).async {
+                let after = ClaudeLocator.update(url)
+                DispatchQueue.main.async {
+                    guard let after, Updates.isNewer(after, than: before) else { updateState = .failed; return changed() }
+                    updateState = .idle
+                    version = after
+                    refreshModels(maxAge: 0)
+                    // CLI가 받아 둔 예전 목록으로 답했을 수 있어 잠시 뒤 한 번 더 읽는다.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 8) { refreshModels(maxAge: 5) }
+                }
+            }
+        }
     }
 
     /// 직접 고른 claude 경로.
@@ -240,7 +339,10 @@ final class ClaudePanel: NSViewController {
     override func viewWillAppear() {
         super.viewWillAppear()
         // 다시 열 때(앱을 며칠 켜 둔 뒤 등) 30일 지난 대화가 남아 있지 않게 한다.
-        if isViewLoaded, ClaudeShared.connected { reloadMessages() }
+        if isViewLoaded, ClaudeShared.connected {
+            reloadMessages()
+            ClaudeShared.refreshModels()
+        }
     }
 
     override func loadView() {
@@ -498,6 +600,7 @@ final class ClaudePanel: NSViewController {
 
     @objc private func startChatting(_ sender: Any?) {
         ClaudeShared.connected = true
+        ClaudeShared.refreshModels(maxAge: 0)
         focusInput()
     }
 
@@ -822,14 +925,16 @@ final class ClaudePanel: NSViewController {
                 ClaudeShared.connected = false
                 return self.showConnect(.notInstalled)
             }
-            self.prepareContext { context in
-                self.preparing = false
-                guard let context else {
-                    self.showActivity("Couldn't read this PDF.", spinning: false)
-                    return self.updateSendButton()
+            ClaudeShared.modelsReady {
+                self.prepareContext { context in
+                    self.preparing = false
+                    guard let context else {
+                        self.showActivity("Couldn't read this PDF.", spinning: false)
+                        return self.updateSendButton()
+                    }
+                    self.confirmContext(context)
+                    self.start(question, context: context, executable: executable)
                 }
-                self.confirmContext(context)
-                self.start(question, context: context, executable: executable)
             }
         }
     }
@@ -841,11 +946,12 @@ final class ClaudePanel: NSViewController {
         clearAttachments()
         let names = images.compactMap { saveImage($0) }
         let selected = currentSelection()
-        let request = ChatTurn.Request(key: key, context: context, question: question,
+        var request = ChatTurn.Request(key: key, context: context, question: question,
                                        selection: selected.map { PaperContext.Highlight(page: $0.page, text: $0.text) },
                                        images: images.map { .image($0.data, mediaType: $0.mediaType) }, imageNames: names,
                                        viewingPage: includePage ? currentPage() : nil,
                                        model: ClaudeShared.model, effort: ClaudeShared.effort)
+        request.modelID = ClaudeShared.liveIDs[ClaudeShared.model]
         let turn = ChatTurn(request: request, environment: .init(executable: executable, instructions: ClaudeShared.instructions), store: store,
                             onText: { [weak self] in self?.stream($0) },
                             onStatus: { [weak self] in self?.showActivity($0 ?? "Thinking…") },
@@ -1153,11 +1259,27 @@ public enum ClaudePanelPreview {
         return (enabled, count)
     }
 
-    /// 모델 고르기 창, 설명 창을 그림으로.
+    /// 모델 고르기 창(업데이트 안내 없음·새 모델·단순 업데이트·실패), 설명 창을 그림으로.
     public static func renderPopovers(dark: Bool) -> [String: Data] {
+        ClaudeShared.offline = true
+        let old = (ClaudeShared.version, ClaudeShared.release)
+        defer { (ClaudeShared.version, ClaudeShared.release) = old; ClaudeShared.updateState = .idle }
+        ClaudeShared.version = "2.1.352 (Claude Code)"
+        func picker(_ models: [ClaudeRelease.Model]?, latest: String = "2.1.354", state: ClaudeShared.UpdateState = .idle) -> NSViewController {
+            ClaudeShared.release = ClaudeRelease(latest: latest, models: models)
+            ClaudeShared.updateState = state
+            let controller = ModelPickerController()
+            _ = controller.view
+            return controller
+        }
+        let new = [ClaudeRelease.Model(name: "Opus 5.6", version: "2.1.354"), .init(name: "Sonnet 5.6", version: "2.1.354")]
         ClaudeShared.account = ClaudeAuthStatus(loggedIn: true, email: "me@example.com", subscription: "team")
         var out: [String: Data] = [:]
-        for (name, controller) in [("picker", ModelPickerController() as NSViewController), ("instructions", InstructionsController())] {
+        for (name, controller) in [
+            ("picker", picker(nil, latest: "2.1.352")), ("picker-new-models", picker(new)), ("picker-update", picker([])),
+            ("picker-updating", picker(new, state: .updating)), ("picker-failed", picker(new, state: .failed)),
+            ("instructions", InstructionsController() as NSViewController),
+        ] {
             let view = controller.view
             view.layoutSubtreeIfNeeded()
             let size = view.fittingSize
@@ -1178,6 +1300,49 @@ public enum ClaudePanelPreview {
         return out
     }
 
+    /// 검사용: 가짜 CLI로 메뉴를 열고 Update를 눌러 본다. 단계마다 (Opus 줄 이름, 넘길 ID, 안내 제목).
+    public static func updateFlowForCheck(cli: URL, release: ClaudeRelease) -> [String] {
+        let oldPath = ClaudeShared.configuredPath, oldRelease = ClaudeShared.release, wasOffline = ClaudeShared.offline
+        ClaudeShared.offline = false
+        ClaudeShared.configuredPath = cli.path
+        ClaudeShared.account = ClaudeAuthStatus(loggedIn: true)
+        ClaudeShared.release = release
+        // 방금 확인한 것으로 두어 네트워크를 쓰지 않게 한다.
+        UserDefaults.standard.set(Date(), forKey: "claudeReleaseCheckedAt")
+        defer {
+            ClaudeShared.configuredPath = oldPath
+            ClaudeShared.release = oldRelease
+            ClaudeShared.offline = wasOffline
+        }
+        func wait(_ done: () -> Bool) {
+            let end = Date().addingTimeInterval(15)
+            while !done() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        }
+        func texts(_ view: NSView) -> [NSTextField] { view.isHidden ? [] : (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(texts) }
+        func buttons(_ view: NSView) -> [NSButton] { view.isHidden ? [] : (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(buttons) }
+        var steps: [String] = []
+        var ready = false
+        ClaudeShared.refreshModels(maxAge: 0) { ready = true }
+        wait { ready }
+        let picker = ModelPickerController()
+        let view = picker.view
+        func note() {
+            let all = texts(view).map(\.stringValue)
+            let opus = all.first { $0.hasPrefix("Opus") } ?? "-"
+            let title = all.first { $0.hasPrefix("New model") || $0.hasPrefix("Claude Code update") } ?? "-"
+            steps.append("\(opus) | \(ClaudeShared.liveIDs[.opus] ?? "-") | \(title)")
+        }
+        note()
+        let before = ClaudeShared.liveIDs[.opus]
+        // 창과 NSApp이 없으면 performClick이 닿지 않아, 버튼에 걸린 동작을 그대로 부른다.
+        if let button = buttons(view).first(where: { $0.title == "Update" && $0.isEnabled }), let action = button.action {
+            _ = button.target?.perform(action, with: button)
+        }
+        wait { ClaudeShared.updateState == .failed || ClaudeShared.liveIDs[.opus] != before }
+        note()
+        return steps
+    }
+
     /// 검사용: 사진을 보낼 꼴로 줄인 결과(데이터 크기, 종류, 가로·세로 픽셀).
     public static func encodeForCheck(_ image: NSImage) -> (bytes: Int, mediaType: String, pixels: CGSize)? {
         guard let a = ClaudePanel.encode(image), let rep = NSBitmapImageRep(data: a.data) else { return nil }
@@ -1187,6 +1352,7 @@ public enum ClaudePanelPreview {
     public static func render(messages: [ChatMessage], size: NSSize, dark: Bool, status: String = "",
                               draft: String = "", connected: Bool = true, showConnectedStep: Bool = false,
                               selection: (page: Int, text: String)? = nil, storeURL: URL) -> Data? {
+        ClaudeShared.offline = true
         let store = ChatSessionStore(url: storeURL)
         let fileURL = URL(fileURLWithPath: "/preview/paper.pdf")
         if !messages.isEmpty {

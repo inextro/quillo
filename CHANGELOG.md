@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.7.0
+
+- New: The Claude panel keeps up with new Claude models. The model menu shows the versions your Claude Code offers
+  now, such as Opus 5.6, and the model you see is the one that answers.
+- New: When a Claude Code update is available, the model menu tells you whether it brings new models (for example
+  **New models: Opus 5.6, Sonnet 5.6**) or not (**No new models**). Click **Update** to install it from there.
+  Nothing is updated until you click.
+- Changed: Models are always listed as Fable, Opus, Sonnet, Haiku.
+- Changed: The default is now Opus with Medium effort. It was Sonnet, with the effort from your Claude Code settings.
+  If you never picked a model, your questions now go to Opus, which uses more of your Claude plan. You can switch
+  back in the model menu. Choices you already made are kept.
+
 ## 1.6.0
 
 - New: In the Claude panel, clicking a page citation such as **(p.4)** jumps to the sentence Claude used as evidence

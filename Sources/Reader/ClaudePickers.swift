@@ -18,6 +18,66 @@ final class ModelPickerController: NSViewController {
     }
     private var rows: [ClaudeModel: ChoiceRow] = [:]
 
+    /// Claude Code 업데이트 안내: 제목(새 모델이 있으면 이름), 버전, Update 버튼. 업데이트할 것이 있을 때만 보인다.
+    private let noticeBox = NSStackView()
+    private let noticeTitle = NSTextField(wrappingLabelWithString: "")
+    private let noticeDetail = NSTextField(wrappingLabelWithString: "")
+    private let updateButton = NSButton(title: "Update", target: nil, action: nil)
+    private let updateSpinner = NSProgressIndicator()
+
+    private func buildNotice() {
+        noticeTitle.isSelectable = false
+        noticeDetail.isSelectable = false
+        noticeDetail.font = .systemFont(ofSize: 12)
+        noticeDetail.textColor = .secondaryLabelColor
+        for label in [noticeTitle, noticeDetail] { label.preferredMaxLayoutWidth = 244 }
+        updateButton.bezelStyle = .rounded
+        updateButton.target = self
+        updateButton.action = #selector(updateTapped)
+        updateSpinner.style = .spinning
+        updateSpinner.controlSize = .small
+        updateSpinner.isDisplayedWhenStopped = false
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let buttons = NSStackView(views: [spacer, updateSpinner, updateButton])
+        let line = NSBox()
+        line.boxType = .separator
+        noticeBox.orientation = .vertical
+        noticeBox.alignment = .leading
+        noticeBox.spacing = 4
+        noticeBox.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
+        for v in [noticeTitle, noticeDetail, buttons, line] { noticeBox.addArrangedSubview(v) }
+        noticeBox.setCustomSpacing(8, after: noticeDetail)
+        noticeBox.setCustomSpacing(10, after: buttons)
+        for v in [buttons, line] { v.widthAnchor.constraint(equalTo: noticeBox.widthAnchor, constant: -16).isActive = true }
+    }
+
+    private func updateNotice() {
+        let notice = ClaudeShared.updateNotice
+        noticeBox.isHidden = notice == nil
+        guard let notice else { return }
+        noticeTitle.stringValue = notice.title
+        noticeTitle.font = .systemFont(ofSize: 14, weight: notice.hasNewModels ? .semibold : .regular)
+        switch ClaudeShared.updateState {
+        case .idle: noticeDetail.stringValue = notice.detail
+        case .updating: noticeDetail.stringValue = "Updating Claude Code…"
+        case .failed: noticeDetail.stringValue = "Couldn't update. Run claude update in Terminal."
+        }
+        let updating = ClaudeShared.updateState == .updating
+        updateButton.isEnabled = !updating
+        updateButton.title = ClaudeShared.updateState == .failed ? "Try Again" : "Update"
+        if updating { updateSpinner.startAnimation(nil) } else { updateSpinner.stopAnimation(nil) }
+    }
+
+    @objc private func updateTapped() { ClaudeShared.updateCLI() }
+
+    /// 창이 떠 있는 동안 목록이나 업데이트 상태가 바뀌면 다시 그린다.
+    @objc private func sharedChanged() {
+        refresh()
+        view.layoutSubtreeIfNeeded()
+        preferredContentSize = view.fittingSize
+    }
+
     override func loadView() {
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -26,8 +86,8 @@ final class ModelPickerController: NSViewController {
         stack.edgeInsets = NSEdgeInsets(top: 12, left: 10, bottom: 12, right: 10)
 
         stack.addArrangedSubview(header("Model"))
-        // 정민 요청 순서: Fable, Haiku, Opus, Sonnet.
-        for model in ClaudeModel.allCases.reversed() {
+        // 정민 요청 순서(성능순): Fable, Opus, Sonnet, Haiku.
+        for model in ClaudeModel.allCases {
             let row = ChoiceRow(title: ClaudeShared.modelName(model)) { [weak self] in
                 ClaudeShared.model = model
                 self?.refresh()
@@ -58,6 +118,10 @@ final class ModelPickerController: NSViewController {
         stack.addArrangedSubview(line)
         line.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true
         stack.setCustomSpacing(10, after: effortControl)
+
+        buildNotice()
+        stack.addArrangedSubview(noticeBox)
+        noticeBox.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true
 
         // 계정 줄(이메일 · 요금제)은 한 줄을 다 쓰고, Disconnect는 그 아래 오른쪽에 둔다(잘리지 않게).
         accountLabel.font = .systemFont(ofSize: 12)
@@ -96,6 +160,9 @@ final class ModelPickerController: NSViewController {
         stack.widthAnchor.constraint(equalToConstant: 280).isActive = true
         view = stack
         refresh()
+        NotificationCenter.default.addObserver(self, selector: #selector(sharedChanged),
+                                               name: ClaudeShared.settingsDidChange, object: nil)
+        ClaudeShared.refreshModels(maxAge: 60)
     }
 
     override func viewDidDisappear() {
@@ -113,7 +180,11 @@ final class ModelPickerController: NSViewController {
     }
 
     private func refresh() {
-        for (model, row) in rows { row.checked = model == ClaudeShared.model }
+        for (model, row) in rows {
+            row.title = ClaudeShared.modelName(model)
+            row.checked = model == ClaudeShared.model
+        }
+        updateNotice()
         effortControl.selectedSegment = ClaudeEffort.allCases.firstIndex(of: ClaudeShared.effort) ?? 1
     }
 
@@ -127,15 +198,17 @@ final class ModelPickerController: NSViewController {
 /// 고르는 줄 하나: 이름과 오른쪽 체크. 마우스를 올리면 옅게 칠한다.
 private final class ChoiceRow: NSView {
     var checked = false { didSet { check.isHidden = !checked } }
+    var title: String { get { label.stringValue } set { label.stringValue = newValue } }
+    private let label: NSTextField
     private let action: () -> Void
     private let check = NSImageView(image: NSImage(systemSymbolName: "checkmark", accessibilityDescription: "Selected") ?? NSImage())
     private var hovering = false { didSet { needsDisplay = true } }
 
     init(title: String, action: @escaping () -> Void) {
         self.action = action
+        label = NSTextField(labelWithString: title)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let label = NSTextField(labelWithString: title)
         label.font = .systemFont(ofSize: 14)
         check.contentTintColor = .controlAccentColor
         check.symbolConfiguration = .init(pointSize: 12, weight: .semibold)
