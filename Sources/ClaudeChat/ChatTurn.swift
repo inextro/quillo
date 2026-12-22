@@ -121,12 +121,15 @@ public final class ChatTurn: @unchecked Sendable {
         public var killGrace: TimeInterval
         /// 사용자가 적은 설명. 시스템 프롬프트 끝에 붙는다.
         public var instructions: String
+        /// 이어 묻는 대화에도 지금 시스템 프롬프트를 쓰게 한다(CLI가 지원할 때만).
+        public var freshSystemPrompt: Bool
 
         public init(executable: URL, workingDirectory: URL = ChatSessionStore.defaultDirectory,
                     processEnvironment: [String: String] = ClaudeEnvironment.make(),
                     firstOutputTimeout: TimeInterval = 60, stallTimeout: TimeInterval = 120, killGrace: TimeInterval = 2,
-                    instructions: String = "") {
+                    instructions: String = "", freshSystemPrompt: Bool = false) {
             self.instructions = instructions
+            self.freshSystemPrompt = freshSystemPrompt
             self.executable = executable
             self.workingDirectory = workingDirectory
             self.processEnvironment = processEnvironment
@@ -213,7 +216,7 @@ public final class ChatTurn: @unchecked Sendable {
         catch { return finish(.failed(.other("system.md: \(error.localizedDescription)"))) }
         let args = ClaudeCommand.arguments(session: fresh ? .new(session.sessionID) : .resume(session.sessionID),
                                            model: request.model, modelID: request.modelID, effort: request.effort,
-                                           systemPromptFile: systemPrompt)
+                                           systemPromptFile: systemPrompt, freshSystemPrompt: env.freshSystemPrompt)
         let options = ClaudeRun.Options(executable: env.executable, arguments: args,
                                         input: ChatInput.jsonLine(input ?? (extraInput + (fresh ? request.firstInput : request.followUpInput))),
                                         workingDirectory: env.workingDirectory, environment: env.processEnvironment,

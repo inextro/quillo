@@ -1,4 +1,5 @@
 import Foundation
+import PaperMarkCore
 
 /// 이 Mac의 `claude` CLI를 찾는다. GUI 앱에는 셸 PATH가 없으므로 정해진 순서로 찾는다.
 public enum ClaudeLocator {
@@ -130,6 +131,12 @@ public enum ClaudeEffort: String, CaseIterable, Codable, Sendable {
 
 /// 한 번의 실행에 넘길 인자를 만든다.
 public enum ClaudeCommand {
+    /// `--system-prompt-snapshot off`를 아는 버전인지(2.1.267부터). 모르는 옵션을 넘기면 실행이 실패하므로 버전을 모르면 넘기지 않는다.
+    public static func supportsFreshSystemPrompt(version: String?) -> Bool {
+        guard let number = version.flatMap(ClaudeRelease.number(in:)) else { return false }
+        return !Updates.isNewer("2.1.267", than: number)
+    }
+
     public enum Session: Equatable, Sendable {
         /// 새 대화. 세션 ID를 미리 정해 넘긴다.
         case new(String)
@@ -138,7 +145,7 @@ public enum ClaudeCommand {
     }
 
     public static func arguments(session: Session, model: ClaudeModel?, modelID: String? = nil, effort: ClaudeEffort?,
-                                 systemPromptFile: URL) -> [String] {
+                                 systemPromptFile: URL, freshSystemPrompt: Bool = false) -> [String] {
         var args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                     "--input-format", "stream-json",
                     "--tools", "",
@@ -147,6 +154,8 @@ public enum ClaudeCommand {
                     // 사용자 설정(~/.claude: 전역 CLAUDE.md, 훅)을 읽지 않는다. 논문 읽기에는 Quillo가 준 설명만 쓴다.
                     "--setting-sources", "project",
                     "--system-prompt-file", systemPromptFile.path]
+        // Claude Code는 대화의 첫 시스템 프롬프트를 저장해 이어 물을 때도 그대로 쓴다. 끄지 않으면 고친 Instructions가 무시된다(이슈 #1).
+        if freshSystemPrompt { args += ["--system-prompt-snapshot", "off"] }
         switch session {
         case .new(let id): args += ["--session-id", id]
         case .resume(let id): args += ["--resume", id]

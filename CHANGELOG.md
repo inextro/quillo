@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.1
+
+- Fixed: Edits to **Instructions for Claude** now apply to chats that already have answers, starting with your next
+  question. Before, only new chats used them. This needs Claude Code 2.1.267 or later.
+- Fixed: The model menu no longer keeps empty space after a Claude Code update finishes.
+
 ## 1.7.0
 
 - New: The Claude panel keeps up with new Claude models. The model menu shows the versions your Claude Code offers

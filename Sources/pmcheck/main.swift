@@ -2222,6 +2222,12 @@ do {
     check(newArgs.suffix(6) == ["--session-id", "abc", "--model", "sonnet", "--effort", "high"], "Claude 인자: 새 세션·모델·effort")
     let resumeArgs = ClaudeCommand.arguments(session: .resume("abc"), model: nil, effort: nil, systemPromptFile: sys)
     check(resumeArgs.suffix(2) == ["--resume", "abc"] && !resumeArgs.contains("--model"), "Claude 인자: resume, 모델 생략")
+    let freshArgs = ClaudeCommand.arguments(session: .resume("abc"), model: nil, effort: nil, systemPromptFile: sys, freshSystemPrompt: true)
+    check(freshArgs.suffix(4) == ["--system-prompt-snapshot", "off", "--resume", "abc"] && !resumeArgs.contains("--system-prompt-snapshot"),
+          "Claude 인자: 이어 묻는 대화에도 지금 Instructions 쓰기")
+    check(ClaudeCommand.supportsFreshSystemPrompt(version: "2.1.267 (Claude Code)") && ClaudeCommand.supportsFreshSystemPrompt(version: "2.2.0")
+          && !ClaudeCommand.supportsFreshSystemPrompt(version: "2.1.266 (Claude Code)") && !ClaudeCommand.supportsFreshSystemPrompt(version: nil),
+          "Claude 인자: 옵션을 모르는 예전 CLI와 버전을 모를 때는 넘기지 않음")
 
     // CLI 찾기: 설정 경로 > 흔한 자리 > 로그인 셸
     let claudeDir = outDir.appendingPathComponent("claude-check")
@@ -2609,6 +2615,9 @@ do {
         let flow = ClaudePanelPreview.updateFlowForCheck(cli: cli, release: ClaudeRelease(latest: "2.1.354", models: [.init(name: "Opus 5.6", version: "2.1.354")]))
         check(flow == ["Opus 5.5 | claude-opus-5-5 | New model: Opus 5.6", "Opus 5.6 | claude-opus-5-6 | -"],
               "Claude 모델 메뉴: Update를 누르면 이름·넘길 ID가 새 모델로, 안내는 사라짐 (\(flow))")
+        let heights = ClaudePanelPreview.pickerHeightsForCheck()
+        check(heights[0] > heights[1] && heights[1] > heights[2] && heights[2] == heights[3],
+              "Claude 모델 메뉴: 업데이트 안내가 사라지면 높이도 줄어 여백이 남지 않음 (\(heights))")
         check(ClaudeModelList.fetch(of: old) == nil && ClaudeLocator.update(old) == nil && ClaudeModelList.parse("nope") == nil,
               "Claude 모델 목록: 못 읽으면 nil")
 

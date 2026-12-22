@@ -952,7 +952,9 @@ final class ClaudePanel: NSViewController {
                                        viewingPage: includePage ? currentPage() : nil,
                                        model: ClaudeShared.model, effort: ClaudeShared.effort)
         request.modelID = ClaudeShared.liveIDs[ClaudeShared.model]
-        let turn = ChatTurn(request: request, environment: .init(executable: executable, instructions: ClaudeShared.instructions), store: store,
+        let turn = ChatTurn(request: request, environment: .init(executable: executable, instructions: ClaudeShared.instructions,
+                                                                               freshSystemPrompt: ClaudeCommand.supportsFreshSystemPrompt(version: ClaudeShared.version)),
+                            store: store,
                             onText: { [weak self] in self?.stream($0) },
                             onStatus: { [weak self] in self?.showActivity($0 ?? "Thinking…") },
                             onDone: { [weak self] _ in self?.finished() })
@@ -1341,6 +1343,35 @@ public enum ClaudePanelPreview {
         wait { ClaudeShared.updateState == .failed || ClaudeShared.liveIDs[.opus] != before }
         note()
         return steps
+    }
+
+    /// 검사용: 업데이트 안내가 있을 때, 업데이트하는 중, 끝나서 사라진 뒤의 메뉴 높이와 안내 없이 새로 연 메뉴의 높이.
+    public static func pickerHeightsForCheck() -> [CGFloat] {
+        let old = (ClaudeShared.version, ClaudeShared.release, ClaudeShared.offline)
+        defer { (ClaudeShared.version, ClaudeShared.release, ClaudeShared.offline) = old; ClaudeShared.updateState = .idle }
+        ClaudeShared.offline = true
+        ClaudeShared.account = ClaudeAuthStatus(loggedIn: true)
+        ClaudeShared.version = "2.1.354"
+        ClaudeShared.release = ClaudeRelease(latest: "2.1.355", models: [])
+        let picker = ModelPickerController()
+        // 실제 팝오버처럼 창이 메뉴 크기를 따르게 한다(창은 띄우지 않는다).
+        let window = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentViewController = picker
+        func height() -> CGFloat {
+            NotificationCenter.default.post(name: ClaudeShared.settingsDidChange, object: nil)
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            return picker.view.frame.height
+        }
+        var out = [height()]
+        ClaudeShared.updateState = .updating
+        out.append(height())
+        ClaudeShared.updateState = .idle
+        ClaudeShared.version = "2.1.355"
+        out.append(height())
+        let fresh = ModelPickerController()
+        out.append(fresh.view.fittingSize.height)
+        return out
     }
 
     /// 검사용: 사진을 보낼 꼴로 줄인 결과(데이터 크기, 종류, 가로·세로 픽셀).

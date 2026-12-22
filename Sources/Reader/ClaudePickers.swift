@@ -74,12 +74,19 @@ final class ModelPickerController: NSViewController {
     /// 창이 떠 있는 동안 목록이나 업데이트 상태가 바뀌면 다시 그린다.
     @objc private func sharedChanged() {
         refresh()
-        view.layoutSubtreeIfNeeded()
-        preferredContentSize = view.fittingSize
+        fitContent()
+    }
+
+    /// 메뉴 내용. preferredContentSize를 정하면 `view`에 그 높이의 제약이 붙어 `view`로 재면 다시 줄지 않는다.
+    /// 그래서 안쪽 내용을 재고, 창이 잠시 더 커도 줄 사이가 벌어지지 않게 위쪽에 붙인다.
+    private let stack = NSStackView()
+
+    private func fitContent() {
+        stack.layoutSubtreeIfNeeded()
+        preferredContentSize = stack.fittingSize
     }
 
     override func loadView() {
-        let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 4
@@ -158,8 +165,19 @@ final class ModelPickerController: NSViewController {
         }
 
         stack.widthAnchor.constraint(equalToConstant: 280).isActive = true
-        view = stack
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view = NSView()
+        view.addSubview(stack)
+        let bottom = stack.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        bottom.priority = .init(490)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: view.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            bottom,
+        ])
         refresh()
+        fitContent()
         NotificationCenter.default.addObserver(self, selector: #selector(sharedChanged),
                                                name: ClaudeShared.settingsDidChange, object: nil)
         ClaudeShared.refreshModels(maxAge: 60)
