@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.7.2
+
+- Changed: In light mode, the Claude panel is now off-white instead of gray, so chats are easier to read next to a
+  paper. Dark mode is the same as before.
+- Changed: New highlights have square ends and are only as tall as the text, so you can see a gap between
+  highlighted lines. Existing highlights also show square ends in Quillo, but their height and your PDF files are
+  not changed.
+- Changed: Some PDFs are locked by their publisher against highlighting. Quillo now tells you when you try to
+  highlight one, instead of doing nothing.
+- Fixed: Highlighting a line with superscripts or subscripts no longer spills onto text you did not select on the
+  next line.
+- Fixed: Closing and reopening the Claude panel no longer hides its title and the new chat button under the toolbar.
+
 ## 1.7.1
 
 - Fixed: Edits to **Instructions for Claude** now apply to chats that already have answers, starting with your next
