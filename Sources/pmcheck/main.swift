@@ -582,6 +582,26 @@ let expected = PDFText.cleaned(tp.selection(for: NSRange(location: 30, length: 1
 let got = PDFText.text(of: marked.annotation, on: tp)
 check(got.contains(String(expected.dropFirst(3).dropLast(3))), "형광펜이 덮은 여러 줄 글자 뽑기 (\(got.count)자)")
 
+// 주석을 막아 둔 PDF: PDFKit이 말없이 무시하므로 앱이 미리 알아보고 안내한다
+do {
+    func reopened(_ permissions: UInt) -> PDFDocument? {
+        let blank = NSImage(size: NSSize(width: 300, height: 400), flipped: false) { NSColor.white.setFill(); $0.fill(); return true }
+        let made = PDFDocument(), url = FileManager.default.temporaryDirectory.appendingPathComponent("pmcheck-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        guard let page = PDFPage(image: blank) else { return nil }
+        made.insert(page, at: 0)
+        made.write(to: url, withOptions: [.ownerPasswordOption: "owner", .userPasswordOption: "", .accessPermissionsOption: NSNumber(value: permissions)])
+        return (try? Data(contentsOf: url)).flatMap(PDFDocument.init(data:))
+    }
+    // 읽기·인쇄·복사만 되는 설정(51)과 다 되는 설정(255)
+    for (permissions, allowed) in [(UInt(51), false), (255, true)] {
+        let document = reopened(permissions), page = document?.page(at: 0)
+        page?.addAnnotation(PDFAnnotation(bounds: CGRect(x: 50, y: 50, width: 80, height: 10), forType: .highlight, withProperties: nil))
+        check(document != nil && Markups.canEdit(document) == allowed && page?.annotations.count == (allowed ? 1 : 0),
+              "주석 권한 \(permissions): \(allowed ? "칠할 수 있다" : "막힌 PDF로 알아본다")")
+    }
+}
+
 // 단어 단위 맞춤: 단어 중간이면 넓히고, 문장부호(오타 "results.In")에서는 멈추고, 앞뒤 공백은 뺀다
 func makeTextPDF(_ text: String, at url: URL) -> PDFDocument {
     makeTextPDF(NSAttributedString(string: text, attributes: [.font: NSFont(name: "Helvetica", size: 14)!]), at: url)

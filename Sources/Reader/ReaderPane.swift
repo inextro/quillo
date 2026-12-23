@@ -394,7 +394,7 @@ final class ReaderPane: Pane, NSToolbarDelegate, NSMenuItemValidation {
     private func erase(at event: NSEvent) {
         let point = pdfView.convert(event.locationInWindow, from: nil)
         guard let page = pdfView.page(for: point, nearest: false),
-              let annotation = Markups.markup(on: page, at: pdfView.convert(point, to: page)) else { return }
+              let annotation = Markups.markup(on: page, at: pdfView.convert(point, to: page)), canEditMarkups() else { return }
         let removed = Markups.removalSet(for: annotation, on: page)
         for h in removed { page.removeAnnotation(h.annotation) }
         erasedDuringDrag?.append(contentsOf: removed)
@@ -427,12 +427,23 @@ final class ReaderPane: Pane, NSToolbarDelegate, NSMenuItemValidation {
         highlightCurrentSelection()
     }
 
+    private lazy var protectedNotice = NoticeBar(
+        text: "This PDF is locked by its publisher, so highlights can’t be added or changed.", symbol: "lock")
+
+    /// 주석을 막아 둔 PDF면 이유를 알리고 false. 고른 글은 그대로 두어 복사하거나 번역할 수 있다.
+    private func canEditMarkups() -> Bool {
+        if Markups.canEdit(pdfView.document) { return true }
+        protectedNotice.show(in: pdfView)
+        return false
+    }
+
     private func highlightCurrentSelection() {
         // 드래그는 글자 단위라 양 끝을 단어 경계로 맞춘다(문장부호에서는 넓히지 않음).
         let word = doubleClicked ? pdfView.currentSelection.flatMap(Highlights.doubleClickedWord) : nil
         doubleClicked = false
         guard let selection = word ?? pdfView.currentSelection.map(Highlights.snappedToWords),
               !(selection.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard canEditMarkups() else { return }
         let color = ColorStore.shared.currentColor, author = NSFullUserName()
         let highlights = Highlights.make(from: selection, color: color, author: author)
         guard !highlights.isEmpty else { return }
@@ -546,14 +557,14 @@ final class ReaderPane: Pane, NSToolbarDelegate, NSMenuItemValidation {
     }
 
     @objc private func removeHighlight(_ sender: NSMenuItem) {
-        guard let action = sender.representedObject as? HighlightAction else { return }
+        guard let action = sender.representedObject as? HighlightAction, canEditMarkups() else { return }
         let h = action.highlight
         pmDocument.replace(Markups.removalSet(for: h.annotation, on: h.page), with: [],
                             actionName: "Remove \(Markups.displayName(of: h.annotation))")
     }
 
     @objc private func recolorHighlight(_ sender: NSMenuItem) {
-        guard let action = sender.representedObject as? HighlightAction, let color = action.color else { return }
+        guard let action = sender.representedObject as? HighlightAction, let color = action.color, canEditMarkups() else { return }
         pmDocument.recolor(action.highlight, to: color)
     }
 

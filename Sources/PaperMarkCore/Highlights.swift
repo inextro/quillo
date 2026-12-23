@@ -424,6 +424,9 @@ public enum Highlights {
 
 /// 형광펜 말고도 PDF Expert 등에서 만든 사용자 주석(밑줄, 취소선, 펜, 메모, 도형 등)을 다룬다.
 public enum Markups {
+    /// 주석을 더하거나 지울 수 있는 PDF인가. 만든 쪽이 주석을 막아 둔 PDF에서는 PDFKit이 주석을 더하지도 지우지도 않고 아무 말이 없다.
+    public static func canEdit(_ document: PDFDocument?) -> Bool { document?.allowsCommenting ?? true }
+
     /// 줄 단위 QuadPoints로 칠하는 텍스트 주석.
     public static let textMarkupTypes: Set<String> = ["Highlight", "Underline", "StrikeOut", "Squiggly"]
     /// 사용자가 만든 주석이 아닌 것(링크, 폼 필드, 메모의 팝업 창).
