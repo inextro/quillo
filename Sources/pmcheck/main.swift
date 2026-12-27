@@ -694,6 +694,54 @@ let tsneAt = stext.range(of: "t-SNE").location
 check(Highlights.word(at: tsneAt + 3, on: sp)?.string == "t-SNE", "더블클릭 ‘t-SNE’²⁵ → 따옴표·위첨자 빼기 (\(Highlights.word(at: tsneAt + 3, on: sp)?.string ?? "nil"))")
 check(snappedSup("t-SNE", offset: 2, length: 2) == "SNE", "드래그 SN → ‘t-SNE’²⁵의 따옴표 빼기 (\(snappedSup("t-SNE", offset: 2, length: 2)))")
 
+// 공백 문자 없이 단어를 조금만 떨어뜨려 찍은 PDF: PDFKit은 붙여 읽지만, 형광펜과 번역은 글자 사이 틈으로 단어를 나눈다.
+// 줄마다 (글, 단어 간격, 자간). 간격은 글자 크기의 배수다. 둘째 줄은 자간만 벌린 제목이라 나누면 안 된다.
+let tightDoc: PDFDocument = {
+    let url = outDir.appendingPathComponent("tight.pdf")
+    var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+    let ctx = CGContext(url as CFURL, mediaBox: &box, nil)!
+    let font = CTFontCreateWithName("Helvetica" as CFString, 14, nil)
+    ctx.beginPDFPage(nil)
+    for (row, line) in [("We implement this by treating the context", 0.115, 0.0), ("Introduction", 0, 0.15)].enumerated() {
+        var x: CGFloat = 72, glyphs: [CGGlyph] = [], places: [CGPoint] = []
+        for c in line.0.utf16 {
+            if c == 0x20 { x += line.1 * 14; continue }
+            var c = c, glyph: CGGlyph = 0, size = CGSize.zero
+            CTFontGetGlyphsForCharacters(font, &c, &glyph, 1)
+            CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, &size, 1)
+            glyphs.append(glyph)
+            places.append(CGPoint(x: x, y: 700 - CGFloat(row) * 40))
+            x += size.width + line.2 * 14
+        }
+        CTFontDrawGlyphs(font, glyphs, places, glyphs.count, ctx)
+    }
+    ctx.endPDFPage()
+    ctx.closePDF()
+    return PDFDocument(url: url)!
+}()
+let tightPage = tightDoc.page(at: 0)!
+let tightText = tightPage.string! as NSString
+let gluedAt = tightText.range(of: "bytreatingthe").location
+check(gluedAt != NSNotFound, "시험 PDF: PDFKit이 좁은 띄어쓰기를 놓친다 (\(tightText))")
+if gluedAt != NSNotFound {
+    let dragged = Highlights.snappedToWords(tightPage.selection(for: NSRange(location: gluedAt + 4, length: 8))!).string ?? ""
+    check(dragged == "treatingthe", "붙은 줄에서 treating 중간부터 끌기 → 앞 단어로 넓히지 않음 (\(dragged))")
+    let clickedWord = Highlights.word(at: gluedAt + 4, on: tightPage)?.string ?? "nil"
+    check(clickedWord == "treating", "붙은 줄에서 더블클릭 → 한 단어 (\(clickedWord))")
+    // 실제 더블클릭처럼 PDFKit이 잡은 덩어리에서 누른 자리의 단어를 고른다.
+    for (word, offset) in [("treating", 5), ("the", 11), ("by", 0)] {
+        let box = tightPage.selection(for: NSRange(location: gluedAt + offset, length: 1))!.bounds(for: tightPage)
+        let point = CGPoint(x: box.midX, y: box.midY)
+        let found = tightPage.selectionForWord(at: point).flatMap { Highlights.doubleClickedWord($0, at: point) }?.string ?? "nil"
+        check(found == word, "붙은 덩어리를 더블클릭 → 누른 단어 \(word) (\(found))")
+    }
+    let line = PDFMath.split(tightPage.selection(for: tightText.range(of: "Weimplementthisbytreatingthecontext"))!).text
+    check(line == "We implement this by treating the context", "붙은 줄 번역 → 띄어쓰기 채우기 (\(line))")
+}
+let titleAt = tightText.range(of: "I", options: .backwards).location
+check(titleAt != NSNotFound && !(titleAt + 1..<tightText.length).contains { WordGaps.isMissingSpace(before: $0, on: tightPage) },
+      "자간만 벌린 제목은 나누지 않음")
+
 // 문서 안 링크: hyperref처럼 이름 붙인 목적지로 이어진 링크와 GoTo 동작 링크만 잡고, 웹 주소 링크는 뺀다.
 let refs = (1...12).map { "[\($0)] Author \($0). A paper title that is long enough to wrap onto a second line. In Proc. Conf." }
     .joined(separator: "\n")

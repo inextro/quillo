@@ -74,6 +74,11 @@ public enum PDFMath {
                 for r in 0..<line.numberOfTextRanges(on: page) {
                     let range = line.range(at: r, on: page)
                     for i in range.location..<min(NSMaxRange(range), string.length) {
+                        // PDFKit이 놓친 띄어쓰기를 채운다. 그러지 않으면 붙은 단어가 번역되지 않고 그대로 남는다.
+                        if i > range.location, WordGaps.canSeparate(string.character(at: i - 1), string.character(at: i)),
+                           WordGaps.isMissingSpace(before: i, on: page) {
+                            units.append(Unit(page: page, index: nil, code: 0x20, line: lineNo))
+                        }
                         units.append(Unit(page: page, index: i, code: string.character(at: i), line: lineNo))
                     }
                 }

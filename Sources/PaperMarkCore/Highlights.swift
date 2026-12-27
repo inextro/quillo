@@ -222,6 +222,7 @@ public enum Highlights {
     /// 단어는 글자·숫자(와 아포스트로피)가 이어진 덩어리라서 문장부호에서는 넓히지 않는다.
     /// 그래서 "results.In"처럼 마침표 뒤 공백이 빠진 오타가 있어도 "results"까지만 잡힌다.
     /// 글자 크기가 확 바뀌는 곳도 경계로 본다. 그래서 "replay²¹⁻²³"처럼 인용 번호 위첨자가 붙어 있어도 "replay"까지만 잡힌다.
+    /// PDFKit이 띄어쓰기를 놓쳐 여러 단어를 붙여 읽은 곳은 글자 사이 틈에서 멈춘다(WordGaps).
     /// 괄호는 짝을 맞춘다. "(word"를 잡으면 바로 뒤의 ")"까지 넓힌다.
     public static func snappedToWords(_ selection: PDFSelection) -> PDFSelection {
         guard let document = selection.pages.first?.document,
@@ -238,9 +239,9 @@ public enum Highlights {
         guard !(sameRun && start >= end) else { return selection }
         // 단어 중간이면 넓히기
         while start > 0, isWord(firstText, at: start - 1, on: first), isWord(firstText, at: start, on: first),
-              sameSize(on: first, start - 1, start) { start -= 1 }
+              sameSize(on: first, start - 1, start), !WordGaps.isMissingSpace(before: start, on: first) { start -= 1 }
         while end < lastText.length, isWord(lastText, at: end - 1, on: last), isWord(lastText, at: end, on: last),
-              sameSize(on: last, end - 1, end) { end += 1 }
+              sameSize(on: last, end - 1, end), !WordGaps.isMissingSpace(before: end, on: last) { end += 1 }
         guard let snapped = document.selection(from: first, atCharacterIndex: start, to: last, atCharacterIndex: end - 1)
         else { return selection }
         // 짝이 안 맞는 괄호가 있으면 바로 옆의 짝 괄호까지 넓힌다: "(word" → "(word)"
@@ -260,13 +261,28 @@ public enum Highlights {
 
     /// 더블클릭으로 PDFKit이 잡은 단어를 다시 고른다. PDFKit은 "‘t-SNE’"에서 "-SNE’"처럼 문장부호를 섞어 잡으므로
     /// 선택 안의 첫 글자에서 단어를 새로 찾는다. 더블클릭한 채 끌어 여러 단어를 잡았거나 글자가 없으면 nil.
-    public static func doubleClickedWord(_ selection: PDFSelection) -> PDFSelection? {
+    /// PDFKit이 띄어쓰기를 놓쳐 여러 단어를 한 덩어리로 잡았으면 그중 누른 자리(point, 쪽 좌표)의 단어를 고른다.
+    public static func doubleClickedWord(_ selection: PDFSelection, at point: CGPoint? = nil) -> PDFSelection? {
         guard selection.pages.count == 1, let page = selection.pages.first, let text = page.string as NSString?,
               let range = textRanges(of: selection, on: page).first,
               !(selection.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).contains(where: \.isWhitespace),
               let index = (range.location..<NSMaxRange(range)).first(where: { isAlphanumeric(text.character(at: $0)) })
         else { return nil }
+        if let point, let clicked = letter(nearest: point, in: range, of: text, on: page), clicked > index,
+           (index + 1...clicked).contains(where: { WordGaps.isMissingSpace(before: $0, on: page) }) {
+            return word(at: clicked, on: page)
+        }
         return word(at: index, on: page)
+    }
+
+    /// range 안에서 point에 가로로 가장 가까운 글자. PDFPage.characterIndex(at:)는 page.string의 순서와 어긋나서 쓰지 않는다.
+    private static func letter(nearest point: CGPoint, in range: NSRange, of text: NSString, on page: PDFPage) -> Int? {
+        func distance(_ index: Int) -> CGFloat {
+            guard let box = page.selection(for: NSRange(location: index, length: 1))?.bounds(for: page), box.width > 0 else { return .infinity }
+            return max(box.minX - point.x, point.x - box.maxX, 0)
+        }
+        return (range.location..<min(NSMaxRange(range), text.length)).filter { isAlphanumeric(text.character(at: $0)) }
+            .map { (index: $0, distance: distance($0)) }.min { $0.distance < $1.distance }?.index
     }
 
     /// index의 글자가 속한 단어. 글자·숫자와 그 사이에 낀 아포스트로피·하이픈을 한 단어로 본다:
@@ -276,9 +292,9 @@ public enum Highlights {
               isWord(text, at: index, on: page, joiners: wordJoiners) else { return nil }
         var start = index, end = index + 1
         while start > 0, isWord(text, at: start - 1, on: page, joiners: wordJoiners),
-              sameSize(on: page, start - 1, start) { start -= 1 }
+              sameSize(on: page, start - 1, start), !WordGaps.isMissingSpace(before: start, on: page) { start -= 1 }
         while end < text.length, isWord(text, at: end, on: page, joiners: wordJoiners),
-              sameSize(on: page, end - 1, end) { end += 1 }
+              sameSize(on: page, end - 1, end), !WordGaps.isMissingSpace(before: end, on: page) { end += 1 }
         return page.selection(for: NSRange(location: start, length: end - start))
     }
 
@@ -326,7 +342,9 @@ public enum Highlights {
         return min(x, y) >= max(x, y) * 0.8
     }
 
+    /// PDF에 적힌 크기를 먼저 쓴다. 폰트 속성을 읽으면 macOS가 "글꼴 다운로드" 창을 띄울 수 있어서, 못 읽을 때만 쓴다.
     static func fontSize(on page: PDFPage, at index: Int) -> CGFloat? {
+        if let size = WordGaps.size(at: index, on: page) { return size }
         guard let text = page.selection(for: NSRange(location: index, length: 1))?.attributedString, text.length > 0
         else { return nil }
         return (text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize

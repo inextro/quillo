@@ -44,6 +44,7 @@ final class ReaderPane: Pane, NSToolbarDelegate, NSMenuItemValidation {
     private var selectionChangedDuringDrag = false
     // 더블클릭으로 잡은 단어는 Highlights.doubleClickedWord로 다시 고른다.
     private var doubleClicked = false
+    private var doubleClickLocation = NSPoint.zero   // pdfView 좌표
     private var eventMonitor: Any?
     // 지우개로 한 번 문지르는 동안 지운 주석들(마우스를 떼면 실행 취소 하나로 기록).
     private var erasedDuringDrag: [PlacedHighlight]?
@@ -315,6 +316,7 @@ final class ReaderPane: Pane, NSToolbarDelegate, NSMenuItemValidation {
                 self.translateDrag = self.translateHeld
                 self.askDrag = self.askHeld
                 self.doubleClicked = inPDF && event.clickCount == 2
+                self.doubleClickLocation = self.pdfView.convert(event.locationInWindow, from: nil)
             } else if self.mouseDownInPDF {
                 self.mouseDownInPDF = false
                 // PDFView가 mouseUp을 처리해 선택을 확정한 다음에 칠한다.
@@ -409,7 +411,7 @@ final class ReaderPane: Pane, NSToolbarDelegate, NSMenuItemValidation {
         if askDrag {
             // 칠하지 않고 고른 글을 그대로 둔다(단어 경계로만 맞춘다).
             askDrag = false
-            if selectionChangedDuringDrag, let selection = pdfView.currentSelection.map(Highlights.snappedToWords) {
+            if selectionChangedDuringDrag, let selection = takeDoubleClickedWord() ?? pdfView.currentSelection.map(Highlights.snappedToWords) {
                 pdfView.setCurrentSelection(selection, animate: false)
             }
             selectionChangedDuringDrag = false
@@ -418,7 +420,10 @@ final class ReaderPane: Pane, NSToolbarDelegate, NSMenuItemValidation {
         }
         if translateDrag {
             translateDrag = false
-            if selectionChangedDuringDrag { translateSelection(nil) }
+            if selectionChangedDuringDrag {
+                if let word = takeDoubleClickedWord() { pdfView.setCurrentSelection(word, animate: false) }
+                translateSelection(nil)
+            }
             selectionChangedDuringDrag = false
             return
         }
@@ -437,10 +442,17 @@ final class ReaderPane: Pane, NSToolbarDelegate, NSMenuItemValidation {
         return false
     }
 
+    /// 더블클릭으로 고른 단어. 더블클릭이 아니었으면 nil. 한 번 꺼내면 비운다.
+    private func takeDoubleClickedWord() -> PDFSelection? {
+        guard doubleClicked else { return nil }
+        doubleClicked = false
+        guard let selection = pdfView.currentSelection, let page = selection.pages.first else { return nil }
+        return Highlights.doubleClickedWord(selection, at: pdfView.convert(doubleClickLocation, to: page))
+    }
+
     private func highlightCurrentSelection() {
         // 드래그는 글자 단위라 양 끝을 단어 경계로 맞춘다(문장부호에서는 넓히지 않음).
-        let word = doubleClicked ? pdfView.currentSelection.flatMap(Highlights.doubleClickedWord) : nil
-        doubleClicked = false
+        let word = takeDoubleClickedWord()
         guard let selection = word ?? pdfView.currentSelection.map(Highlights.snappedToWords),
               !(selection.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         guard canEditMarkups() else { return }

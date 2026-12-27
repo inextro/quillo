@@ -43,6 +43,8 @@ Quillo는 Zotero를 대체하는 정민에게 맞춘 macOS 논문 서재 + 내�
 - pre-push 훅은 `scripts/git-hooks/pre-push`. 새로 받은 저장소에서는 `git config core.hooksPath scripts/git-hooks`로 한 번 켠다.
 - 확인용은 늘 `--dev`. universal release 빌드는 배포 때만(맥이 뜨거워진다).
 - 실행 중인 Quillo에 설치할 때: osascript로 끄기 → `--dev --install` → `open -g`로 다시 켜기.
+- 구현을 마치면 Claude가 먼저 시험하고, 문제가 없으면 묻지 않고 정민의 Quillo에 설치한다. 실패가 있으면 설치하지 않는다. 남은 버그는 정민이 써 보고 알려 준다.
+  - 내부 함수만 시험하고 끝내지 않는다. 더블클릭·끌기처럼 정민이 실제로 하는 동작으로 확인하고, 확인하지 못한 것은 보고에 적는다.
 - 화면 동작 확인은 프로젝트 스킬 `/verify`(시험 앱을 조작해 증거를 남긴다). 아직 없거나 낡았으면 `/create-verification-skill`, `/maintain-verification-skill`. 출처는 `.claude/skills/README.md`.
 - 시험 앱은 커넥터 포트 23121을 써서 실제 Quillo(23120)와 동시에 켤 수 있다. 끝나면 `build/Quillo Test.app`을 지우고 `lsregister -u`로 등록을 푼다.
 
