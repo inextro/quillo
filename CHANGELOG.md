@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.4
+
+- Fixed: Search now finds phrases in lines with tight word spacing, and phrases that continue on the next line.
+- Fixed: Text copied from such a line, or selected for a question to Claude, now has spaces between the words.
+
 ## 1.7.3
 
 - Fixed: In lines with tight word spacing, dragging from the middle of a sentence no longer highlights it from the
