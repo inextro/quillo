@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.3
+
+- Fixed: In lines with tight word spacing, dragging from the middle of a sentence no longer highlights it from the
+  beginning. macOS reads the words in such lines as one long word, so Quillo now finds the gaps between words itself.
+- Fixed: Double-clicking a word in such a line highlights only the word you clicked.
+- Fixed: Translating such a line no longer leaves run-together English words in the translation.
+- Fixed: Highlighting is less likely to make macOS ask to download fonts.
+
 ## 1.7.2
 
 - Changed: In light mode, the Claude panel is now off-white instead of gray, so chats are easier to read next to a
