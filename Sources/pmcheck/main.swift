@@ -738,6 +738,16 @@ if gluedAt != NSNotFound {
     let line = PDFMath.split(tightPage.selection(for: tightText.range(of: "Weimplementthisbytreatingthecontext"))!).text
     check(line == "We implement this by treating the context", "붙은 줄 번역 → 띄어쓰기 채우기 (\(line))")
 }
+// 검색·복사·Claude에 붙이는 고른 글도 놓친 띄어쓰기를 안다.
+for (query, want) in [("treating the", 1), ("TREATING  the context", 1), ("treatingthe", 1), ("treat ing", 0), ("by", 1)] {
+    let hits = PDFSearch.find(query, in: tightDoc)
+    check(hits.count == want, "붙여 읽힌 줄 검색 “\(query)” → \(hits.count)곳 \(hits.compactMap(\.string))")
+}
+let tightSelection = tightPage.selection(for: tightText.range(of: "Weimplementthisbytreatingthecontext"))!
+check(WordGaps.text(of: tightSelection) == "We implement this by treating the context", "붙여 읽힌 줄 복사 → \(WordGaps.text(of: tightSelection))")
+let tightWhole = tightPage.selection(for: NSRange(location: 0, length: tightText.length))!
+check(WordGaps.text(of: tightWhole).filter { !$0.isWhitespace } == (tightWhole.string ?? "").filter { !$0.isWhitespace },
+      "복사할 글: 띄어쓰기 말고는 바꾸지 않는다")
 let titleAt = tightText.range(of: "I", options: .backwards).location
 check(titleAt != NSNotFound && !(titleAt + 1..<tightText.length).contains { WordGaps.isMissingSpace(before: $0, on: tightPage) },
       "자간만 벌린 제목은 나누지 않음")

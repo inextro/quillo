@@ -281,6 +281,18 @@ final class ReaderPDFView: PDFView {
         }
     }
 
+    /// PDFKit이 놓친 띄어쓰기가 있으면 채운 글을 복사한다. 서식 있는 글에는 채울 수 없어서 그때는 글자만 넣는다.
+    override func copy(_ sender: Any?) {
+        guard document?.allowsCopying == true, let selection = currentSelection else { return super.copy(sender) }
+        let text = WordGaps.text(of: selection)
+        guard text != selection.string else { return super.copy(sender) }
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    /// 시험에서 정민의 클립보드를 건드리지 않게 바꿔 끼운다.
+    var pasteboard = NSPasteboard.general
+
     override func menu(for event: NSEvent) -> NSMenu? {
         hoverTracker.dismiss()
         let menu = super.menu(for: event) ?? NSMenu()

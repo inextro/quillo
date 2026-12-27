@@ -192,7 +192,7 @@ final class ReaderPane: Pane, NSToolbarDelegate, NSMenuItemValidation {
         claudePanel.currentSelection = { [weak self] in
             guard let self, let selection = self.pdfView.currentSelection, let page = selection.pages.first,
                   let index = self.pdfView.document?.index(for: page) else { return nil }
-            let text = PDFText.cleaned(selection.string ?? "")
+            let text = PDFText.cleaned(WordGaps.text(of: selection))
             return text.isEmpty ? nil : (index + 1, String(text.prefix(2000)))
         }
         claudePanel.clearSelection = { [weak self] in self?.pdfView.clearSelection() }
@@ -510,7 +510,7 @@ final class ReaderPane: Pane, NSToolbarDelegate, NSMenuItemValidation {
     // MARK: 번역
 
     private var selectedText: String {
-        PDFText.cleaned(pdfView.currentSelection?.string ?? "")
+        PDFText.cleaned(pdfView.currentSelection.map(WordGaps.text(of:)) ?? "")
     }
 
     @objc func translateSelection(_ sender: Any?) {
@@ -590,7 +590,7 @@ final class ReaderPane: Pane, NSToolbarDelegate, NSMenuItemValidation {
             return
         }
         lastQuery = query
-        results = pdfView.document?.findString(query, withOptions: [.caseInsensitive, .diacriticInsensitive]) ?? []
+        results = pdfView.document.map { PDFSearch.find(query, in: $0) } ?? []
         for result in results { result.color = NSColor.systemYellow.withAlphaComponent(0.35) }
         pdfView.highlightedSelections = results.isEmpty ? nil : results
         resultIndex = 0

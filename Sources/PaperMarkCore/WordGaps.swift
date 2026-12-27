@@ -91,6 +91,37 @@ public enum WordGaps {
         return (Highlights.isAlphanumeric(a) || closing.contains(a)) && (Highlights.isAlphanumeric(b) || opening.contains(b))
     }
 
+    /// 선택한 글에 PDFKit이 놓친 띄어쓰기를 채운다(복사, Claude에 붙이는 고른 글). 줄바꿈 등 나머지는 selection.string 그대로다.
+    public static func text(of selection: PDFSelection) -> String {
+        let whole = selection.string ?? ""
+        let source = whole as NSString
+        // selection.string은 쪽 글의 조각을 이어 붙인 것이라 자리가 다르다. 빈칸을 뺀 글자를 차례로 맞춰 가며 넣을 자리를 찾는다.
+        var breaks: [Int] = []
+        var at = 0
+        for page in selection.pages {
+            guard let text = page.string as NSString? else { continue }
+            for r in 0..<selection.numberOfTextRanges(on: page) {
+                let range = selection.range(at: r, on: page)
+                for i in range.location..<min(NSMaxRange(range), text.length) where !isBlank(text.character(at: i)) {
+                    let before = at
+                    while at < source.length, isBlank(source.character(at: at)) { at += 1 }
+                    guard at < source.length, source.character(at: at) == text.character(at: i) else { return whole }
+                    if i > range.location, at == before, canSeparate(text.character(at: i - 1), text.character(at: i)),
+                       isMissingSpace(before: i, on: page) { breaks.append(at) }
+                    at += 1
+                }
+            }
+        }
+        guard !breaks.isEmpty else { return whole }
+        let result = NSMutableString(string: whole)
+        for index in breaks.reversed() { result.insert(" ", at: index) }
+        return result as String
+    }
+
+    private static func isBlank(_ c: unichar) -> Bool {
+        UnicodeScalar(c).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
+    }
+
     private static func box(for page: PDFPage) -> Box {
         lock.lock()
         defer { lock.unlock() }
