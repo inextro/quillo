@@ -385,12 +385,12 @@ public struct Workspace {
         }
     }
 
-    /// 컬렉션에서 참조를 뺀다. 원본 자리인 논문은 건너뛴다(빼려면 다른 곳으로 옮긴다). 뺀 수를 돌려준다.
+    /// 컬렉션에서 참조를 뺀다. 원본 자리이거나 그 컬렉션에만 있는 논문은 건너뛴다(논문은 늘 컬렉션에 속한다. 빼려면 다른 곳으로 옮긴다). 뺀 수를 돌려준다.
     @discardableResult
     public func removeReferences(_ ids: [Int64], from collection: Int64) throws -> Int {
         let paths = try currentPaths()
         let items = try library.items().filter { ids.contains($0.id) && $0.collectionIDs.contains(collection) }
-        let removable = items.filter { Self.home(of: $0, paths: paths) != .collection(collection) }
+        let removable = items.filter { $0.collectionIDs.count > 1 && Self.home(of: $0, paths: paths) != .collection(collection) }
         try library.db.transaction {
             for item in removable { try library.moveItem(item.id, from: collection, to: nil) }
         }

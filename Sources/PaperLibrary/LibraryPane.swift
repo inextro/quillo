@@ -87,7 +87,7 @@ final class LibraryPane: Pane, NSToolbarDelegate, NSSearchFieldDelegate, NSMenuI
         sidebar.onSelect = { [weak self] in
             self?.libraryView.filter = $0
             self?.showList(for: $0)
-            LibraryStore.shared.selectedCollection = if case .collection(let id) = $0 { id } else { nil }
+            LibraryStore.shared.didView($0)
         }
         NotificationCenter.default.addObserver(forName: LibraryStore.showTrash, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.showTrash() }
@@ -128,7 +128,7 @@ final class LibraryPane: Pane, NSToolbarDelegate, NSSearchFieldDelegate, NSMenuI
             self.libraryView.select(itemIDs: Set(ids))
         }
         showList(for: sidebar.selection)
-        LibraryStore.shared.selectedCollection = if case .collection(let id) = sidebar.selection { id } else { nil }
+        LibraryStore.shared.didView(sidebar.selection)
         if !libraryView.isHidden {
             let n = LibraryStore.shared.items.count
             windowSubtitle = "\(n) item\(n == 1 ? "" : "s")"

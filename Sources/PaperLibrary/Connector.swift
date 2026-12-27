@@ -61,7 +61,7 @@ final class Connector {
             case ("GET", "/ping"):
                 return .json(["app": "Quillo", "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] ?? "dev"])
             case ("GET", "/collections"):
-                return .json(["collections": collectionList(), "selected": LibraryStore.shared.selectedCollection.map { $0 as Any } ?? NSNull()])
+                return .json(["collections": collectionList(), "selected": LibraryStore.shared.lastCollection.map { $0 as Any } ?? NSNull()])
             case ("POST", "/save"):
                 return try await save(request.body)
             case ("POST", "/attach"):
@@ -98,6 +98,7 @@ final class Connector {
         var isPDF: Bool?
         /// 이미 있던 논문(id)을 이 페이지의 정보로 고치고 collection으로 옮긴다.
         var proceed: Int64?
+        /// 팝업에서 고른 컬렉션. 없으면 새 논문은 마지막에 본 컬렉션에 넣는다.
         var collection: Int64?
         /// OpenReview 탭에서 확장이 받아 온 API 응답(notes?id=). 채택 여부와 학회 이름이 있다.
         var openreview: String?
@@ -121,8 +122,10 @@ final class Connector {
 
         let library = try openLibrary()
         let id: Int64
-        var target = store.selectedCollection
+        let target = page.collection ?? store.lastCollection
+        if let chosen = page.collection { try requireCollection(chosen) }
         if let proceed = page.proceed {
+            try requireCollection(page.collection)
             guard let entry = store.items.first(where: { $0.id == proceed }) else {
                 throw Failure(status: 404, message: "The paper is no longer in the library.")
             }
@@ -133,8 +136,7 @@ final class Connector {
                 try library.update(proceed, with: metadata,
                                    citationKey: Naming.citationKey(pattern: Settings.citationKeyPattern, metadata: metadata, taken: taken))
             }
-            target = page.collection
-            store.move([proceed], viewing: nil, to: target, in: nil)
+            store.move([proceed], viewing: nil, to: page.collection, in: nil)
             id = proceed
         } else if let existing = try library.existingItem(for: metadata), let entry = store.items.first(where: { $0.id == existing }) {
             var json = itemJSON(entry)
@@ -153,6 +155,11 @@ final class Connector {
             json["pdfCandidates"] = []
             json["warnings"] = warnings
             return .json(json)
+        } else if target == nil, !store.collections.isEmpty {
+            // 논문은 늘 컬렉션에 속한다. 마지막에 본 컬렉션이 없으면 저장하지 않고 팝업에서 먼저 고르게 한다.
+            return .json(["error": "Choose a collection in Quillo first.", "needsCollection": true, "title": metadata.title,
+                          "authors": Self.names(metadata.creators), "venue": metadata.venue ?? "",
+                          "year": metadata.year.map { $0 as Any } ?? NSNull()], status: 409)
         } else {
             id = try store.addPaper(metadata, to: target).id
         }
@@ -207,7 +214,7 @@ final class Connector {
             }
         }
 
-        // 논문이 든 컬렉션의 폴더에 저장한다. 컬렉션이 없으면(Unfiled) 새 PDF 폴더에.
+        // 논문이 든 컬렉션의 폴더에 저장한다. 서재에 컬렉션이 하나도 없으면(Unfiled) 새 PDF 폴더에.
         let folder = entry.collectionIDs.lazy.compactMap(store.folderURL(of:)).first ?? pdfFolder
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let name = Naming.fileName(pattern: Settings.fileNamePattern, metadata: PaperMetadata(entry))
@@ -259,6 +266,7 @@ final class Connector {
     private func move(_ body: Data) throws -> ConnectorServer.Response {
         _ = try openLibrary()
         let move = try JSONDecoder().decode(Move.self, from: body)
+        try requireCollection(move.to)
         LibraryStore.shared.move([move.id], viewing: nil, to: move.to, in: nil)
         return .json(["ok": true])
     }
@@ -299,11 +307,23 @@ final class Connector {
         return library
     }
 
+    /// 논문은 늘 컬렉션에 속하므로, 컬렉션 밖으로 옮기거나 없는 컬렉션에 넣는 요청은 받지 않는다.
+    @MainActor
+    private func requireCollection(_ id: Int64?) throws {
+        guard let id else { throw Failure(status: 400, message: "Choose a collection.") }
+        guard LibraryStore.shared.collections.contains(where: { $0.id == id }) else {
+            throw Failure(status: 404, message: "The collection is no longer in the library.")
+        }
+    }
+
+    private static func names(_ people: [Creator]) -> String {
+        let names = people.prefix(3).map { [$0.given, $0.family].compactMap { $0 }.joined(separator: " ") }.joined(separator: ", ")
+        return people.count > 3 ? names + " et al." : names
+    }
+
     private func itemJSON(_ entry: LibraryEntry) -> [String: Any] {
         let people = entry.authors.isEmpty ? entry.creators : entry.authors
-        var authors = people.prefix(3).map { [$0.given, $0.family].compactMap { $0 }.joined(separator: " ") }.joined(separator: ", ")
-        if people.count > 3 { authors += " et al." }
-        return ["id": entry.id, "title": entry.title, "authors": authors, "venue": entry.venue ?? "",
+        return ["id": entry.id, "title": entry.title, "authors": Self.names(people), "venue": entry.venue ?? "",
                 "year": entry.year.map { $0 as Any } ?? NSNull(), "citationKey": entry.citationKey ?? "",
                 "hasPDF": !entry.attachments.isEmpty, "collections": Array(entry.collectionIDs)]
     }

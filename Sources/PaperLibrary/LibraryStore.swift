@@ -22,12 +22,20 @@ final class LibraryStore {
     private(set) var isImporting = false
     /// workspace 안에 있지만 라이브러리에 없는 PDF(workspace 기준 경로). 사이드바 Not in Library에 보인다.
     var newFiles: [String] = []
-    /// 사이드바에서 고른 컬렉션(All Items 등이면 nil). 확장으로 저장한 논문은 여기에 들어간다.
-    var selectedCollection: Int64? {
-        get { _selectedCollection.flatMap { c in collections.contains { $0.id == c } ? c : nil } }
-        set { _selectedCollection = newValue }
+    /// 사이드바에서 마지막으로 본 컬렉션. 새 논문은 여기에 들어간다(논문은 늘 컬렉션에 속한다).
+    /// All Items 등으로 옮겨 가도 그대로이고, 다시 켜도 기억한다. 본 적이 없거나 지워졌으면 nil.
+    /// 되살리기 뒤에도 맞도록 DB id 대신 key로 적는다.
+    var lastCollection: Int64? {
+        guard let key = UserDefaults.standard.string(forKey: Self.lastCollectionKey) else { return nil }
+        return collections.first { $0.key == key }?.id
     }
-    private var _selectedCollection: Int64?
+    private static let lastCollectionKey = "lastViewedCollection"
+
+    /// 사이드바에서 범위를 고를 때마다 부른다. 컬렉션이 아니면 마지막에 본 컬렉션을 그대로 둔다.
+    func didView(_ filter: LibraryFilter) {
+        guard case .collection(let id) = filter, let key = collections.first(where: { $0.id == id })?.key else { return }
+        UserDefaults.standard.set(key, forKey: Self.lastCollectionKey)
+    }
     var watcher: FSEventStreamRef?
     var reconcileTimer: Timer?
     /// 한꺼번에 사라진 폴더를 물었고 Not Now를 고른 목록. 같은 목록은 이번 실행에서 다시 묻지 않는다.
@@ -70,13 +78,14 @@ final class LibraryStore {
 
     /// 서지 정보로 항목을 만든다. 같은 논문이 이미 있으면 만들지 않고 그 항목을 돌려준다. 다시 읽기·백업은 부르는 쪽이 한다.
     /// 이미 있는 항목은 collection(사이드바에서 고른 컬렉션)에 없으면 참조로 넣는다. 'Allow references'가 꺼져 있으면 그대로 둔다.
-    func addPaper(_ metadata: PaperMetadata, to collection: Int64?) throws -> (id: Int64, outcome: AddOutcome) {
+    /// fallback: collection이 nil일 때 새 논문만 넣을 컬렉션. 이미 있는 논문은 보고 있지 않은 컬렉션에 넣지 않는다.
+    func addPaper(_ metadata: PaperMetadata, to collection: Int64?, newPapersTo fallback: Int64? = nil) throws -> (id: Int64, outcome: AddOutcome) {
         guard let library else { throw loadError ?? CocoaError(.fileReadUnknown) }
         if let id = try library.existingItem(for: metadata) {
             return (id, try library.placeExisting(id, in: collection, allowReferences: Settings.allowReferences))
         }
         let key = Naming.citationKey(pattern: Settings.citationKeyPattern, metadata: metadata, taken: try library.citationKeys())
-        let id = try library.add(metadata, citationKey: key, collectionID: collection)
+        let id = try library.add(metadata, citationKey: key, collectionID: collection ?? fallback)
         if let tag = Self.newItemTag { try library.addTag(tag, to: id) }
         return (id, .added)
     }

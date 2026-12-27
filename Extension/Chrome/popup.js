@@ -36,7 +36,14 @@ function render(state) {
   $('confirm').hidden = !duplicate;
   $('where').hidden = !duplicate;
   $('hint').hidden = true;
-  $('collection').disabled = state.phase === 'referenced';
+  $('choose').hidden = state.phase !== 'choose';
+  // 고른 컬렉션에 저장하는 중에는(아직 id가 없다) 바꾸지 못한다. 저장한 뒤에 바꾸면 옮긴다.
+  $('collection').disabled = state.phase === 'referenced' || (state.phase === 'saving' && !state.item?.id);
+  if (state.phase === 'choose') {
+    setStatus('Choose a collection to save to');
+    setPDF('', '');
+    return;
+  }
   if (duplicate) {
     // 오류가 아니라 어디에 있는지 알리는 정보다.
     setStatus('Already in your library');
@@ -107,7 +114,13 @@ async function loadCollections() {
   const select = $('collection');
   const { collections } = await api('/collections');
   const options = [];
-  options.push(new Option('Unfiled', ''));
+  // 논문은 늘 컬렉션에 속하므로 Unfiled는 고를 수 없다. 정해진 컬렉션이 없을 때만 안내를 보인다.
+  if (!collections.some((c) => c.id === shownCollection)) {
+    shownCollection = null;
+    const prompt = new Option(collections.length ? 'Choose a collection…' : 'No collections yet', '');
+    prompt.disabled = true;
+    options.push(prompt);
+  }
   for (const c of collections) options.push(new Option('   '.repeat(c.depth) + c.name, String(c.id)));
   collectionNames = new Map(collections.map((c) => [c.id, c.name]));
   select.replaceChildren(...options);
@@ -116,8 +129,13 @@ async function loadCollections() {
 }
 
 $('collection').addEventListener('change', async (event) => {
-  const value = event.target.value;
-  const to = value === '' ? null : Number(value);
+  if (event.target.value === '') return;
+  const to = Number(event.target.value);
+  $('save').disabled = false;
+  if (!item.id) {
+    shownCollection = to;
+    return;
+  }
   if (duplicate) {
     shownCollection = to;
     showDuplicate();
@@ -134,7 +152,12 @@ $('collection').addEventListener('change', async (event) => {
   }
 });
 
+$('save').addEventListener('click', () => {
+  if (shownCollection === null) return;
+  chrome.runtime.sendMessage({ type: 'saveTo', tabId: tab.id, collection: shownCollection });
+});
 $('proceed').addEventListener('click', () => {
+  if (shownCollection === null) return;
   chrome.runtime.sendMessage({ type: 'proceed', tabId: tab.id, collection: shownCollection });
 });
 $('reference').addEventListener('click', () => {

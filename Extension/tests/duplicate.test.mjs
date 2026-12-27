@@ -24,11 +24,10 @@ test('참조가 꺼져 있으면 Add as reference만 끄고 짧게 안내한다'
   assert.equal(v.hint, 'Turn on Allow references in Settings.');
 });
 
-test('Unfiled를 고르면 참조는 못 넣고 옮기기만 된다', () => {
-  const v = duplicateView(item, null, names);
-  assert.equal(v.plan, 'archive → Unfiled');
-  assert.equal(v.reference, false);
-  assert.equal(v.hint, 'Pick a collection to add a reference.');
+test('컬렉션을 고르기 전에는 두 버튼을 모두 끄고 고르라고 안내한다', () => {
+  assert.deepEqual(duplicateView(item, null, names),
+    { where: 'In “archive”, “SerenUplift”.', move: false, plan: '', reference: false, hint: 'Choose a collection to move it or add a reference.' });
+  assert.equal(duplicateView({ ...item, allowReferences: false }, null, names).hint, 'Choose a collection to move it.');
 });
 
 test('PDF가 workspace 맨 위에 있으면 Unfiled에서 옮긴다', () => {
@@ -45,15 +44,11 @@ test('PDF 없는 논문이 여러 컬렉션에 있으면 더하기만 한다', (
   assert.equal(v.move, true);
 });
 
-test('PDF 없는 논문이 여러 컬렉션에 있는데 Unfiled를 고르면 Move here가 바꿀 게 없다', () => {
-  const v = duplicateView({ in: ['archive', 'SerenUplift'], collections: [1, 2], home: null }, null, names);
+test('어느 컬렉션에도 없는 논문은 고른 컬렉션으로만 옮길 수 있다', () => {
+  const v = duplicateView({ in: [], collections: [], home: null }, null, names);
+  assert.equal(v.where, 'In Unfiled.');
   assert.equal(v.move, false);
-  assert.equal(v.plan, '');
-});
-
-test('어느 컬렉션에도 없는 논문에서 Unfiled를 고르면 이미 거기 있다', () => {
-  assert.deepEqual(duplicateView({ in: [], collections: [], home: null }, null, names),
-    { where: 'Already in Unfiled.', move: false, plan: '', reference: false, hint: '' });
+  assert.equal(duplicateView({ in: [], collections: [], home: null }, 3, names).plan, 'Unfiled → RL-temp');
 });
 
 test('컬렉션 목록을 아직 못 받았으면 항목의 이름으로 대신한다', () => {

@@ -46,7 +46,7 @@ private final class HeaderLabel: NSView {
     }
 }
 
-/// 라이브러리 창 사이드바: All Items, Unfiled, 컬렉션 트리(= workspace 폴더), 태그. 고르면 onSelect로 표를 거른다.
+/// 라이브러리 창 사이드바: All Items, Unfiled(있을 때만), 컬렉션 트리(= workspace 폴더), 태그. 고르면 onSelect로 표를 거른다.
 /// 우클릭으로 컬렉션을 만들고 이름을 바꾸고 지우며, 표에서 끌어 온 논문을 컬렉션에 놓으면 옮긴다(⌥: 참조 넣기).
 final class LibrarySidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     var onSelect: ((LibraryFilter) -> Void)?
@@ -250,8 +250,9 @@ final class LibrarySidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         let collectionNodes = nodes(under: nil)
         let library = LibraryNode("Library", children: [
             counted(LibraryNode("All Items", symbol: "books.vertical", filter: .all), store.items.count),
-            counted(LibraryNode("Unfiled", symbol: "tray", filter: .unfiled), unfiled),
         ])
+        // Unfiled: 논문은 늘 컬렉션에 속하지만, workspace 맨 위의 PDF 등으로 생길 수 있다. 있을 때만 보인다.
+        if unfiled > 0 { library.children.append(counted(LibraryNode("Unfiled", symbol: "tray", filter: .unfiled), unfiled)) }
         // 늘 보인다. 서재에 없는 PDF가 workspace에 생기면 수가 늘어난다. 고르면 표 자리에 그 파일 목록이 보인다.
         library.children.append(counted(LibraryNode("Not in Library", symbol: "doc.badge.plus", filter: .newFiles), store.newFiles.count))
         // Needs Review: 고를 것이 남은 논문(지금은 DBLP 확인). 있을 때만 보이고, 다 고르면 사라진다(보고 있었으면 All Items로).
@@ -523,7 +524,7 @@ final class LibrarySidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         if let window { alert.beginSheetModal(for: window, completionHandler: run) } else { run(alert.runModal()) }
     }
 
-    // MARK: 끌어 놓기: 표의 논문을 컬렉션(또는 Unfiled)에, 컬렉션을 다른 컬렉션 아래·최상위로(Custom 순서에서는 형제 사이로도)
+    // MARK: 끌어 놓기: 표의 논문을 컬렉션에, 컬렉션을 다른 컬렉션 아래·최상위로(Custom 순서에서는 형제 사이로도)
 
     func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
         guard let id = (item as? LibraryNode)?.collectionID else { return nil }
@@ -566,7 +567,6 @@ final class LibrarySidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         case .collection?:
             // ⌥를 누르면 끄는 쪽이 복사만 허용한다.
             return info.draggingSourceOperationMask == .copy && Settings.allowReferences ? .copy : .move
-        case .unfiled?: return .move
         default: return []
         }
     }
@@ -594,13 +594,13 @@ final class LibrarySidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             return true
         }
         let ids = (info.draggingPasteboard.pasteboardItems ?? []).compactMap { $0.string(forType: .libraryItem).flatMap(Int64.init) }
-        guard !ids.isEmpty else { return false }
+        guard !ids.isEmpty, let target = node.collectionID else { return false }
         let store = LibraryStore.shared
         let viewing: Int64? = if case .collection(let c) = selection { c } else { nil }
-        if let target = node.collectionID, info.draggingSourceOperationMask == .copy, Settings.allowReferences {
+        if info.draggingSourceOperationMask == .copy, Settings.allowReferences {
             store.addReferences(ids, to: target, in: window)
         } else {
-            store.move(ids, viewing: viewing, to: node.collectionID, in: window)
+            store.move(ids, viewing: viewing, to: target, in: window)
         }
         return true
     }

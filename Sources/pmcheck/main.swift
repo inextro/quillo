@@ -1556,6 +1556,7 @@ do {
     try ws.addReferences([b], to: proj)
     check(try ws.removeReferences([a, b], from: proj) == 2 && entry(b).collectionIDs == [archive] && entry(a).collectionIDs == [mainC]
       && ws.removeReferences([a], from: mainC) == 0, "참조 넣고 빼기, 원본 자리는 빼지 않는다")
+    check(try ws.removeReferences([c], from: mainC) == 0 && entry(c).collectionIDs == [mainC], "하나뿐인 컬렉션에서는 PDF 없는 논문도 빼지 않는다")
 try ws.addReferences([a], to: proj)
     // PDF 없는 논문은 소속만.
     let moveC = try ws.planMove([c], viewing: nil, to: proj)

@@ -8,32 +8,31 @@ const quoted = (name) => `“${name}”`;
 // home: 원본 자리(PDF가 있는 컬렉션 id, 'top'이면 Unfiled, PDF가 없으면 null)
 function movePlan(item, selected, name) {
   const ids = item.collections || [];
-  const to = selected === null ? 'Unfiled' : name(selected);
+  const to = name(selected);
   if (item.home !== null && item.home !== undefined) {
     const from = item.home === 'top' ? 'Unfiled' : name(item.home);
     return from === to ? '' : `${from} → ${to}`;
   }
   // PDF 없는 논문: 한 곳에만 있으면 거기서 옮기고, 여러 곳이면 더하기만 한다.
   if (ids.length <= 1) return `${ids.length ? name(ids[0]) : 'Unfiled'} → ${to}`;
-  return selected === null ? '' : `+ ${to}`;
+  return `+ ${to}`;
 }
 
 // item: /save가 돌려준 항목(in: 컬렉션 이름들, collections: 그 id들, home, allowReferences)
-// selected: 팝업에서 고른 컬렉션 id(Unfiled면 null), names: id → 컬렉션 이름
+// selected: 팝업에서 고른 컬렉션 id(아직 고르지 않았으면 null. 그때는 아무것도 못 한다), names: id → 컬렉션 이름
 export function duplicateView(item, selected, names = new Map()) {
   const ids = item.collections || [];
   const inNames = item.in || [];
   const name = (id) => names.get(id) || inNames[ids.indexOf(id)] || '';
   const allow = item.allowReferences !== false;
-  // 고른 곳에 이미 있다: Unfiled를 골랐고 어느 컬렉션에도 없을 때도 같다.
-  const here = selected === null ? ids.length === 0 : ids.includes(selected);
-  if (here) {
-    return { where: `Already in ${selected === null ? 'Unfiled' : quoted(name(selected))}.`, move: false, plan: '', reference: false, hint: '' };
+  if (ids.includes(selected)) {
+    return { where: `Already in ${quoted(name(selected))}.`, move: false, plan: '', reference: false, hint: '' };
   }
   const where = inNames.length ? `In ${inNames.map(quoted).join(', ')}.` : 'In Unfiled.';
+  if (selected === null) {
+    const hint = allow ? 'Choose a collection to move it or add a reference.' : 'Choose a collection to move it.';
+    return { where, move: false, plan: '', reference: false, hint };
+  }
   const plan = movePlan(item, selected, name);
-  let hint = '';
-  if (!allow) hint = 'Turn on Allow references in Settings.';
-  else if (selected === null) hint = 'Pick a collection to add a reference.';
-  return { where, move: plan !== '', plan, reference: allow && selected !== null, hint };
+  return { where, move: plan !== '', plan, reference: allow, hint: allow ? '' : 'Turn on Allow references in Settings.' };
 }

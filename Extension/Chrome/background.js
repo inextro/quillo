@@ -1,5 +1,6 @@
 // 팝업을 열면 현재 탭의 논문을 PaperLibrary에 저장한다. 팝업을 닫아도 저장은 여기서 끝까지 이어진다.
 // 1. 페이지의 메타태그와 PDF 링크를 읽어 PaperLibrary에 보낸다(POST /save). PaperLibrary가 서지 정보를 채워 항목을 만든다.
+//    마지막에 본 컬렉션에 넣고, 그런 컬렉션이 없으면 팝업에서 고르게 한 뒤 다시 보낸다.
 //    같은 논문이 이미 있으면 아무것도 바꾸지 않고 팝업에서 묻는다. Move here면 proceed로 다시 보내고,
 //    Add as reference면 고른 컬렉션에 참조로 넣는다(POST /reference).
 // 2. PaperLibrary가 알려 준 PDF 주소를 브라우저의 로그인 상태(학교 구독 등)로 받아 넘긴다(POST /attach).
@@ -17,7 +18,7 @@ async function api(path, init = {}) {
     throw Object.assign(new Error('Quillo is not running.'), { offline: true });
   }
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || `Quillo answered ${response.status}.`);
+  if (!response.ok) throw Object.assign(new Error(body.error || `Quillo answered ${response.status}.`), { body });
   return body;
 }
 
@@ -47,8 +48,8 @@ function readPage() {
 function update(tabId, state) {
   jobs.set(tabId, state);
   chrome.runtime.sendMessage({ type: 'state', tabId, state }).catch(() => {});
-  chrome.action.setBadgeText({ tabId, text: { saving: '…', done: '✓', referenced: '✓', duplicate: '!', error: '!' }[state.phase] || '' });
-  chrome.action.setBadgeBackgroundColor({ tabId, color: { error: '#d33b3b', duplicate: '#d98a00' }[state.phase] || '#2f9e72' });
+  chrome.action.setBadgeText({ tabId, text: { saving: '…', done: '✓', referenced: '✓', duplicate: '!', choose: '!', error: '!' }[state.phase] || '' });
+  chrome.action.setBadgeBackgroundColor({ tabId, color: { error: '#d33b3b', duplicate: '#d98a00', choose: '#d98a00' }[state.phase] || '#2f9e72' });
 }
 
 // 페이지 안에서 실행된다. 같은 사이트의 PDF를 페이지처럼 받는다(base64). 마지막 주소(넘겨진 뒤)도 돌려준다.
@@ -151,11 +152,35 @@ async function save(tab) {
     page.openreview = await openReviewNote(tabId, page.url);
 
     update(tabId, { phase: 'saving', step: 'Looking up the paper…' });
-    const item = await api('/save', {
+    await send(tab, page);
+  } catch (error) {
+    update(tabId, { phase: 'error', message: error.message, offline: !!error.offline });
+  }
+}
+
+// 페이지를 보내 저장한다. 넣을 컬렉션을 앱이 정할 수 없으면(본 컬렉션이 없음) 저장하지 않고 팝업에서 고르게 한다.
+async function send(tab, page) {
+  let item;
+  try {
+    item = await api('/save', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(page),
     });
-    if (item.existing) update(tabId, { phase: 'duplicate', item, page, tab });
-    else await finish(tab, item);
+  } catch (error) {
+    if (!error.body?.needsCollection) throw error;
+    update(tab.id, { phase: 'choose', item: { ...error.body, collection: null }, page, tab });
+    return;
+  }
+  if (item.existing) update(tab.id, { phase: 'duplicate', item, page, tab });
+  else await finish(tab, item);
+}
+
+// 팝업에서 고른 컬렉션에 새 논문을 저장한다.
+async function saveTo(tabId, collection) {
+  const job = jobs.get(tabId);
+  if (job?.phase !== 'choose') return;
+  update(tabId, { phase: 'saving', step: 'Saving the paper…', item: job.item, tab: job.tab });
+  try {
+    await send(job.tab, { ...job.page, collection });
   } catch (error) {
     update(tabId, { phase: 'error', message: error.message, offline: !!error.offline });
   }
@@ -542,6 +567,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     proceed(message.tabId, message.collection);
     return;
   }
+  if (message.type === 'saveTo') {
+    saveTo(message.tabId, message.collection);
+    return;
+  }
   if (message.type === 'reference') {
     reference(message.tabId, message.collection);
     return;
@@ -549,7 +578,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message.type !== 'save') return;
   // 저장하는 중이거나 진행을 묻는 중에 팝업을 다시 열면 새로 시작하지 않고 지금 상태를 보인다.
   const job = jobs.get(message.tab.id);
-  if (job?.phase === 'saving' || job?.phase === 'duplicate') {
+  if (job?.phase === 'saving' || job?.phase === 'duplicate' || job?.phase === 'choose') {
     reply(job);
   } else {
     save(message.tab);

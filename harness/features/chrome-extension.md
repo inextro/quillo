@@ -19,7 +19,11 @@
 
 ## 저장
 
-- 지금 페이지의 논문을 PDF와 함께 사이드바에서 고른 컬렉션에 저장한다. 페이지 메타데이터를 읽고 CrossRef·arXiv로 채운다. [결정]
+- 지금 페이지의 논문을 PDF와 함께 사이드바에서 마지막으로 본 컬렉션에 저장한다(All Items 등으로 옮겨 가거나 앱을 다시 켜도 기억한다). 페이지 메타데이터를 읽고 CrossRef·arXiv로 채운다. [결정]
+- 다른 컬렉션이면 팝업에서 바꾼다. 저장된 논문이 PDF와 함께 그리로 옮겨진다. [결정]
+- 팝업의 컬렉션 목록에 Unfiled는 없다. 이유: 논문은 늘 컬렉션에 속한다(2026-12-27). [결정]
+- 마지막에 본 컬렉션이 없거나 지워졌으면 저장하지 않고 `Choose a collection to save to`로 먼저 고르게 한다. 서재에 컬렉션이 하나도 없으면 컬렉션 없이 저장한다. [결정]
+  - AC: 본 컬렉션이 없으면 `/save`가 아무것도 만들지 않고 needsCollection을 알리고, 고른 컬렉션을 보내면 거기 저장한다. 컬렉션 밖으로 옮기는 요청은 거절한다. (verify)
 - 학교 구독으로 열리는 사이트에서 동작해야 한다: ACM, IEEE Xplore, ScienceDirect, Taylor & Francis, Springer, arXiv, OpenReview, NeurIPS, ACL, ICLR, CVF, PMLR. [결정]
   이유: v1.0.0 배포 조건이 이 사이트들의 저장 시험이었다.
 - OpenReview 논문은 채택됐을 때만 학회 논문으로, 학회 이름과 함께. [미확인]
@@ -30,8 +34,9 @@
 
 - 팝업에 [Cancel] [Move here] [Add as reference]가 있고 기본은 Add as reference. [결정]
 - Move here 아래에 바뀌는 자리를 한 줄로 보인다(예: `archive → RL-temp`, PDF가 없고 여러 컬렉션이면 `+ RL-temp`). [결정]
+- 정해진 컬렉션이 없으면 고르기 전까지 Move here와 Add as reference를 끈다. [결정]
 - 이미 그 컬렉션에 있으면 두 버튼 모두 꺼진다. Allow references가 꺼져 있으면 Add as reference가 꺼진다. [결정]
-- 문구(정민이 고름): `Turn on Allow references in Settings.` / `Pick a collection to add a reference.` / `Added to “X” (reference).` [결정]
+- 문구(정민이 고름): `Turn on Allow references in Settings.` / `Added to “X” (reference).` [결정]
 - AC: 위 버튼 상태 규칙. (`node --test Extension/tests`)
 - AC: 이미 있는 논문을 다시 저장하면 앱이 existing으로 알린다. 참조 넣기는 `Added to “X” (reference).`, 이미 있으면 바꾸지 않음, Allow references가 꺼져 있으면 `Turn on Allow references in Settings.`. (verify)
 

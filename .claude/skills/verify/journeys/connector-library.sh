@@ -22,6 +22,24 @@ wait_for '[ -n "$(col_id Alpha)" ] && [ -n "$(col_id Beta)" ]'
 check $? "LIB-1 workspace의 새 폴더가 컬렉션이 된다"
 A=$(col_id Alpha); B=$(col_id Beta)
 
+# No collection viewed yet: nothing is saved until the popup sends one
+PAGE='"url":"https://example.org/choose-paper","title":"Choose Paper","meta":[["citation_title","A Paper That Needs a Collection"],["citation_author","Roe, Ann"],["citation_publication_date","2023"]]'
+api POST /save "{$PAGE}" > "$E/save-needs.json" 2>&1
+grep -q '"needsCollection":true' "$E/save-needs.json" && [ "$(db "select count(*) from items")" = 0 ]
+check $? "CE-6 본 컬렉션이 없으면 저장하지 않고 컬렉션을 고르게 한다"
+api POST /save "{$PAGE,\"collection\":$B}" > "$E/save-chosen.json"
+CID=$(python3 -c "import json; print(json.load(open('$E/save-chosen.json'))['id'])")
+[ "$(db "select collection_id from collection_items where item_id=$CID")" = "$B" ]
+check $? "CE-6b 고른 컬렉션에 저장한다"
+api POST /collection "{\"id\":$CID,\"from\":$B,\"to\":null}" > "$E/move-unfiled.json" 2>&1
+[ "$(db "select collection_id from collection_items where item_id=$CID")" = "$B" ]
+check $? "CE-7 컬렉션 밖으로 옮기는 요청은 거절한다"
+
+# Last viewed collection is remembered by key (what the sidebar writes when a collection is selected)
+defaults write "$BUNDLE_ID" lastViewedCollection "$(db "select key from collections where id=$B")"
+wait_for 'api GET /collections | grep -Eq "\"selected\":$B([,}])"'
+check $? "CE-8 마지막에 본 컬렉션을 저장할 곳으로 알린다"
+
 # Save a page, then attach its PDF the way background.js does
 api POST /save '{"url":"https://example.org/verify-paper","title":"Verify Paper","meta":[["citation_title","A Verification Paper for Quillo"],["citation_author","Doe, Jane"],["citation_publication_date","2024"]]}' > "$E/save.json"
 ID=$(python3 -c "import json; print(json.load(open('$E/save.json'))['id'])")

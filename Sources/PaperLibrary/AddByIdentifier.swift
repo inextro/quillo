@@ -2,7 +2,7 @@ import AppKit
 import PaperMarkLibrary
 
 /// 툴바의 마술 지팡이(Zotero의 "Add Item by Identifier"): DOI·arXiv 번호를 넣으면 서지 정보만 넣는다. PDF는 받지 않는다.
-/// 사이드바에서 컬렉션을 고르고 있으면 그 컬렉션에 넣는다. 이미 있는 논문은 그 컬렉션에 참조로 넣는다(참조가 켜져 있을 때).
+/// 사이드바에서 고른 컬렉션에 넣는다. 컬렉션을 보고 있지 않으면 새 논문은 마지막에 본 컬렉션에 넣고 어디인지 알린다. 이미 있는 논문은 그 컬렉션에 참조로 넣는다(참조가 켜져 있을 때).
 final class AddByIdentifierController: NSViewController, NSTextFieldDelegate {
     /// 넣을 컬렉션(사이드바에서 고른 것).
     var collection: () -> Int64? = { nil }
@@ -68,9 +68,14 @@ final class AddByIdentifierController: NSViewController, NSTextFieldDelegate {
         guard !isAdding else { return }
         let seeds = PaperID.identifiers(in: field.stringValue)
         guard !seeds.isEmpty else { show("Enter a DOI (10.xxxx/…) or an arXiv ID (2002.02126)."); return }
+        let collection = collection()
+        let fallback = collection == nil ? LibraryStore.shared.lastCollection : nil
+        guard collection != nil || fallback != nil || LibraryStore.shared.collections.isEmpty else {
+            show("Select a collection in the sidebar first.")
+            return
+        }
         setAdding(true)
         show(seeds.count == 1 ? "Looking up…" : "Looking up \(seeds.count) papers…")
-        let collection = collection()
         Task { @MainActor in
             var added: Set<Int64> = [], lines: [String] = [], failed: [String] = []
             var outcomes: [AddOutcome] = []
@@ -80,7 +85,7 @@ final class AddByIdentifierController: NSViewController, NSTextFieldDelegate {
                 // 찾지 못하면 제목이 비어 있다. 이름뿐인 항목은 만들지 않는다.
                 guard !metadata.title.isEmpty else { failed.append(label); lines += warnings; continue }
                 do {
-                    let (id, outcome) = try LibraryStore.shared.addPaper(metadata, to: collection)
+                    let (id, outcome) = try LibraryStore.shared.addPaper(metadata, to: collection, newPapersTo: fallback)
                     added.insert(id)
                     outcomes.append(outcome)
                 } catch {
@@ -93,14 +98,16 @@ final class AddByIdentifierController: NSViewController, NSTextFieldDelegate {
             let name = { (id: Int64) in store.collections.first { $0.id == id }?.name }
             var summary: [String] = []
             if !outcomes.isEmpty { summary.append(AddOutcome.summary(outcomes, collection: collection.flatMap(name), name: name)) }
+            let fallbackName = outcomes.contains(.added) ? fallback.flatMap(name) : nil
+            if let fallbackName { summary.append("New papers go to “\(fallbackName)”, the last collection you viewed.") }
             if !failed.isEmpty { summary.append("Not found: " + failed.joined(separator: ", ")) }
             setAdding(false)
             onAdded(added)
             if failed.isEmpty {
                 field.stringValue = ""
                 show(summary.joined(separator: " "))
-                // 새로 넣기만 했으면 닫는다. 이미 있던 논문이 있으면 무엇을 했는지 읽도록 남겨 둔다.
-                if outcomes.allSatisfy({ $0 == .added }) { close() }
+                // 새로 넣기만 했으면 닫는다. 이미 있던 논문이 있거나 보고 있지 않은 컬렉션에 넣었으면 무엇을 했는지 읽도록 남겨 둔다.
+                if fallbackName == nil, outcomes.allSatisfy({ $0 == .added }) { close() }
             } else {
                 // 못 찾은 것만 입력창에 남겨 고쳐 다시 넣을 수 있게 한다.
                 field.stringValue = failed.joined(separator: " ")
