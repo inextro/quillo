@@ -106,7 +106,8 @@ private final class TranslationViewController: NSViewController {
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         // 번역은 SwiftUI의 translationTask로 한다. 언어 모델이 없으면 시스템이 내려받을지 묻는다.
-        let task = NSHostingView(rootView: TranslationTask(text: split.text, source: source) { [weak self] in self?.show($0) })
+        let text = source.languageCode == .english ? PDFText.forTranslation(split.text) : split.text
+        let task = NSHostingView(rootView: TranslationTask(text: text, source: source) { [weak self] in self?.show($0) })
         task.frame = NSRect(x: 0, y: 0, width: 1, height: 1)
 
         let view = NSView()
@@ -135,7 +136,7 @@ private final class TranslationViewController: NSViewController {
     private func show(_ outcome: Result<TranslationSession.Response, Error>) {
         switch outcome {
         case .success(let response):
-            let (attributed, plain) = render(response.targetText)
+            let (attributed, plain) = render(response.targetText.trimmingCharacters(in: .whitespacesAndNewlines))
             result.attributedStringValue = attributed
             copyText = plain
             languages.stringValue = "\(name(response.sourceLanguage)) → \(name(response.targetLanguage))"

@@ -574,6 +574,8 @@ check(roundTrip == shiftD, "저장 후 복원")
 // 번역용 텍스트 다듬기: 줄 끝 하이픈 잇기, 줄바꿈·겹친 공백 정리
 check(PDFText.cleaned("recom-\nmender sys-\ntems\nlearn   from\n") == "recommender systems learn from",
       "하이픈으로 끊긴 단어 잇기와 공백 정리")
+check(PDFText.forTranslation("akin") == "akin " && PDFText.forTranslation("akin to") == "akin to" && PDFText.forTranslation("") == "",
+      "번역기에는 단어 하나일 때만 뒤에 공백을 붙여 넘김")
 check(PDFText.cleaned("Top-\nK results") == "Top- K results", "다음 줄이 대문자면 하이픈을 지우지 않음")
 let textDoc = PDFDocument(url: sourceURL)!
 let tp = textDoc.page(at: 0)!

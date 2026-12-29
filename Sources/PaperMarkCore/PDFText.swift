@@ -10,6 +10,13 @@ public enum PDFText {
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// 영어 글을 번역기에 넘길 모양으로 만든다. 단어 하나면 뒤에 공백을 붙인다.
+    /// Apple 번역기는 단어 하나만 받으면 사전 뜻풀이처럼 답해서 함께 쓰는 전치사까지 붙인다(hypersensitive → "과민한 to").
+    /// 뒤에 공백이 있으면 그러지 않는다. 두 단어 이상은 공백이 도움이 되지 않아 그대로 넘긴다.
+    public static func forTranslation(_ text: String) -> String {
+        text.isEmpty || text.contains(where: \.isWhitespace) ? text : text + " "
+    }
+
     /// 주석(형광펜·밑줄 등)이 덮고 있는 글자들을 줄 순서대로 뽑는다.
     public static func text(of annotation: PDFAnnotation, on page: PDFPage) -> String {
         cleaned(lineSelections(of: annotation, on: page).compactMap(\.string).joined(separator: "\n"))
