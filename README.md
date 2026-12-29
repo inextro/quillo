@@ -80,7 +80,8 @@ choose (for example in Google Drive).
   lives in one folder with its PDF, and can also appear in other collections as a reference (`⌥`-drag or
   **Add Reference**). Changes you make in Finder show up in the library.
 - **Save from Chrome.** The **Save to Quillo** extension adds the paper on the current page, with its PDF, to the
-  collection selected in the sidebar. It reads the page's metadata and fills in the rest from CrossRef and arXiv.
+  collection selected in the sidebar, or to the last one you viewed. You can move it to another collection from the
+  popup. It reads the page's metadata and fills in the rest from CrossRef and arXiv.
   If the paper is already in the library, it shows where it is and lets you add it to the selected collection as a
   reference or move it there.
 - **Add by DOI or arXiv ID** (`⇧⌘N`). Only the metadata is saved, without the PDF. A paper that is already in the

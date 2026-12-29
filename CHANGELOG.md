@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.5
+
+- Changed: New papers always go into a collection. When you are not viewing one, papers saved from Chrome or added by
+  identifier go to the last collection you viewed. You can still move a paper to another collection from the Chrome popup.
+- Changed: If you have not viewed a collection yet, the Chrome extension asks you to choose one before saving.
+- Changed: Unfiled appears in the sidebar only when it has papers, and a paper can no longer be moved there or removed
+  from its only collection.
+- Fixed: Translating a single English word no longer adds a stray English preposition, such as "to" after
+  "hypersensitive". Many technical terms also get a better translation.
+
 ## 1.7.4
 
 - Fixed: Search now finds phrases in lines with tight word spacing, and phrases that continue on the next line.
