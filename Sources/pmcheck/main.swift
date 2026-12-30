@@ -2288,6 +2288,73 @@ do {
     check(OpenReview.metadata(Data(submitted.utf8))?.type == "preprint", "OpenReview 심사 중(API v1)은 프리프린트")
 }
 
+// 출판본 조회 실패 알리기: 네트워크 없이 arXiv는 답하고 CrossRef만 느리거나 오류를 내는 상황을 흉내 낸다.
+final class LookupStub: URLProtocol {
+    /// nil이면 아무 요청도 가로채지 않는다(뒤의 실제 조회).
+    nonisolated(unsafe) static var crossref: Result<(Int, String), URLError>?
+    nonisolated(unsafe) static var publishedDOI = ""
+    nonisolated(unsafe) static var arxivStatus = 200
+    override class func canInit(with request: URLRequest) -> Bool { crossref != nil }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let atom = """
+        <feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom"><entry>
+        <id>http://arxiv.org/abs/2002.02126v4</id><published>2020-02-06T00:00:00Z</published><title>LightGCN</title>
+        <author><name>Xiangnan He</name></author>\(Self.publishedDOI)</entry></feed>
+        """
+        let isArxiv = request.url?.host == "export.arxiv.org"
+        let feed = Self.arxivStatus == 200 ? atom : "Rate exceeded."
+        switch isArxiv ? .success((Self.arxivStatus, feed)) : Self.crossref! {
+        case .success(let (status, body)):
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!,
+                                cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(body.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        case .failure(let error):
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+}
+do {
+    MetadataLookup.protocolClasses = [LookupStub.self]
+    func lookup(_ page: PaperMetadata, _ crossref: Result<(Int, String), URLError>) -> (PaperMetadata, [String]) {
+        LookupStub.crossref = crossref
+        let result = Box<(PaperMetadata, [String])>()
+        let finished = DispatchSemaphore(value: 0)
+        Task.detached {
+            result.value = await MetadataLookup.complete(page, options: LookupOptions())
+            finished.signal()
+        }
+        finished.wait()
+        LookupStub.crossref = nil
+        return result.value!
+    }
+    let work = #"{"type":"proceedings-article","title":["LightGCN"],"author":[{"given":"Xiangnan","family":"He"}],"container-title":["SIGIR"],"DOI":"10.1145/1"}"#
+    for (name, doi) in [("제목으로 찾기", ""), ("arXiv에 적힌 DOI", "<arxiv:doi>10.1145/1</arxiv:doi>")] {
+        LookupStub.publishedDOI = doi
+        let slow = lookup(arxivPage, .failure(URLError(.timedOut)))
+        check(slow.0.type == "preprint" && slow.1.count == 1 && slow.1[0].hasPrefix("Could not check for a published version"),
+              "출판본 조회 시간 초과(\(name)): arXiv 정보로 채우고 알린다 (\(slow.1.first ?? "-"))")
+        let busy = lookup(arxivPage, .success((503, "")))
+        check(busy.0.type == "preprint" && busy.1.count == 1 && busy.1[0].contains("503"), "출판본 조회 서버 오류(\(name)): 알린다")
+        let found = lookup(arxivPage, .success((200, doi.isEmpty ? #"{"message":{"items":[\#(work)]}}"# : #"{"message":\#(work)}"#)))
+        check(found.0.type == "conferencePaper" && found.1.isEmpty, "출판본을 찾으면 알리지 않는다(\(name))")
+        let none = lookup(arxivPage, doi.isEmpty ? .success((200, #"{"message":{"items":[]}}"#)) : .success((404, "")))
+        check(none.0.type == "preprint" && none.1.isEmpty, "출판본이 없을 뿐이면 알리지 않는다(\(name))")
+    }
+    LookupStub.arxivStatus = 429
+    check(lookup(arxivPage, .success((404, ""))).1 == ["arXiv lookup failed: too many requests. Try again in a few minutes."],
+          "arXiv 요청 제한: 논문이 없다고 하지 않는다")
+    LookupStub.arxivStatus = 400
+    check(lookup(arxivPage, .success((404, ""))).1 == ["arXiv has no paper 2002.02126."], "arXiv에 없는 번호")
+    LookupStub.arxivStatus = 200
+    var byDOI = PaperMetadata()
+    byDOI.doi = "10.1145/1"
+    check(lookup(byDOI, .success((404, ""))).1 == ["CrossRef has no record for 10.1145/1."]
+          && lookup(byDOI, .success((503, ""))).1 == ["CrossRef lookup failed: the server answered 503."], "DOI 조회: 없는 DOI와 서버 오류를 구별한다")
+}
+
 let done = DispatchSemaphore(value: 0)
 Task.detached {
     online.value = await MetadataLookup.complete(arxivPage, options: LookupOptions())

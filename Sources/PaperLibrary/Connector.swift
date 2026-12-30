@@ -189,9 +189,11 @@ final class Connector {
         guard request.body.starts(with: Data("%PDF-".utf8)) else { throw Failure(message: "The downloaded file is not a PDF.") }
         guard let pdfFolder = Settings.pdfFolder else { throw Failure(message: "Choose a folder for new PDFs in Quillo Settings.") }
 
+        var warnings: [String] = []
         // PDF만 보고 저장한 경우(PDF 탭): 첫 페이지의 DOI·arXiv 번호로 서지 정보를 다시 채운다.
         if entry.doi == nil && entry.arxivID == nil, let found = Self.identify(request.body) {
-            let (metadata, _) = await MetadataLookup.complete(found, options: Settings.lookup)
+            let metadata: PaperMetadata
+            (metadata, warnings) = await MetadataLookup.complete(found, options: Settings.lookup)
             // 논문 페이지에서 PDF를 못 받아 PDF 탭에서 다시 누른 경우: 방금 만든 이름뿐인 항목 대신 원래 항목에 붙인다.
             if let original = try library.existingItem(for: metadata), original != id,
                let target = store.items.first(where: { $0.id == original }) {
@@ -235,6 +237,8 @@ final class Connector {
         guard let updated = store.items.first(where: { $0.id == id }) else { throw Failure(status: 500, message: "The PDF was not saved.") }
         var json = itemJSON(updated)
         json["file"] = file.lastPathComponent
+        // 비어 있으면 보내지 않는다. 확장이 /save 때 받은 안내를 그대로 둔다.
+        if !warnings.isEmpty { json["warnings"] = warnings }
         return .json(json)
     }
 

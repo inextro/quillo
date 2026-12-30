@@ -77,7 +77,7 @@ final class AddByIdentifierController: NSViewController, NSTextFieldDelegate {
         setAdding(true)
         show(seeds.count == 1 ? "Looking up…" : "Looking up \(seeds.count) papers…")
         Task { @MainActor in
-            var added: Set<Int64> = [], lines: [String] = [], failed: [String] = []
+            var added: Set<Int64> = [], lines: [String] = [], failed: [String] = [], notes: [String] = []
             var outcomes: [AddOutcome] = []
             for seed in seeds {
                 let label = seed.doi ?? seed.arxivID ?? ""
@@ -88,6 +88,7 @@ final class AddByIdentifierController: NSViewController, NSTextFieldDelegate {
                     let (id, outcome) = try LibraryStore.shared.addPaper(metadata, to: collection, newPapersTo: fallback)
                     added.insert(id)
                     outcomes.append(outcome)
+                    notes += warnings.map { seeds.count == 1 ? $0 : "\(label): \($0)" }
                 } catch {
                     failed.append(label)
                     lines.append(error.localizedDescription)
@@ -105,13 +106,13 @@ final class AddByIdentifierController: NSViewController, NSTextFieldDelegate {
             onAdded(added)
             if failed.isEmpty {
                 field.stringValue = ""
-                show(summary.joined(separator: " "))
-                // 새로 넣기만 했으면 닫는다. 이미 있던 논문이 있거나 보고 있지 않은 컬렉션에 넣었으면 무엇을 했는지 읽도록 남겨 둔다.
-                if fallbackName == nil, outcomes.allSatisfy({ $0 == .added }) { close() }
+                show(([summary.joined(separator: " ")] + notes).joined(separator: "\n"))
+                // 새로 넣기만 했으면 닫는다. 이미 있던 논문이 있거나 보고 있지 않은 컬렉션에 넣었거나 조회에 실패한 것이 있으면 남겨 둔다.
+                if fallbackName == nil, notes.isEmpty, outcomes.allSatisfy({ $0 == .added }) { close() }
             } else {
                 // 못 찾은 것만 입력창에 남겨 고쳐 다시 넣을 수 있게 한다.
                 field.stringValue = failed.joined(separator: " ")
-                show((summary + lines).joined(separator: "\n"))
+                show((summary + notes + lines).joined(separator: "\n"))
             }
         }
     }

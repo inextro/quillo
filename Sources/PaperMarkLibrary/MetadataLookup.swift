@@ -18,26 +18,53 @@ public struct LookupOptions: Equatable {
 
 /// DOI는 CrossRef에서, arXiv 번호는 arXiv API에서 서지 정보를 받아 온다.
 public enum MetadataLookup {
-    private static let session: URLSession = {
+    /// CrossRef는 느릴 때 6~13초 걸린다. Chrome 확장은 응답을 30초까지만 기다리므로 arXiv와 CrossRef를
+    /// 이어서 물어도 그 안에 끝나게 잡는다.
+    private static let arxivTimeout: TimeInterval = 8
+    private static let crossrefTimeout: TimeInterval = 20
+
+    private static let arxivSession = session(timeout: arxivTimeout)
+    private static let crossrefSession = session(timeout: crossrefTimeout)
+
+    /// pmcheck가 네트워크 없이 느린 응답과 오류를 흉내 낼 때만 넣는다. 첫 조회 전에 정해야 한다.
+    nonisolated(unsafe) public static var protocolClasses: [AnyClass] = []
+
+    private static func session(timeout: TimeInterval) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 10
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout
         configuration.httpAdditionalHeaders = ["User-Agent": "PaperLibrary/0.1"]
+        configuration.protocolClasses = protocolClasses + (configuration.protocolClasses ?? [])
         return URLSession(configuration: configuration)
-    }()
+    }
+
+    /// 답은 왔지만 쓸 수 없는 상태(요청 제한, 서버 오류).
+    private struct StatusError: LocalizedError {
+        var status: Int
+        var errorDescription: String? {
+            status == 429 ? "too many requests. Try again in a few minutes." : "the server answered \(status)."
+        }
+    }
+
+    /// 없으면 nil. 그 밖의 실패는 "없음"과 구별되게 던진다. arXiv는 형식이 틀린 번호에 400으로 답한다.
+    private static func data(from url: URL, in session: URLSession, missing: Set<Int> = [404]) async throws -> Data? {
+        let (data, response) = try await session.data(from: url)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if missing.contains(status) { return nil }
+        guard status == 200 else { throw StatusError(status: status) }
+        return data
+    }
 
     /// 없는 DOI면 nil.
     public static func crossref(doi: String) async throws -> PaperMetadata? {
         let path = doi.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? doi
         guard let url = URL(string: "https://api.crossref.org/works/\(path)") else { return nil }
-        let (data, response) = try await session.data(from: url)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return PaperMetadata.crossref(data)
+        return try await data(from: url, in: crossrefSession).flatMap(PaperMetadata.crossref)
     }
 
     public static func arxiv(id: String) async throws -> (metadata: PaperMetadata, publishedDOI: String?)? {
         guard let url = URL(string: "https://export.arxiv.org/api/query?id_list=\(id)") else { return nil }
-        let (data, _) = try await session.data(from: url)
-        return PaperMetadata.arxiv(data)
+        return try await data(from: url, in: arxivSession, missing: [400, 404]).flatMap(PaperMetadata.arxiv)
     }
 
     /// 제목과 첫 저자로 CrossRef에서 출판본(학회·저널 논문)을 찾는다. 대소문자·문장부호를 빼고 제목이 같은 것만 고른다.
@@ -47,8 +74,7 @@ public enum MetadataLookup {
         components.queryItems = [URLQueryItem(name: "query.bibliographic", value: preprint.title), URLQueryItem(name: "rows", value: "5")]
             + (family.map { [URLQueryItem(name: "query.author", value: $0)] } ?? [])
         guard let url = components.url else { return nil }
-        let (data, response) = try await session.data(from: url)
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
+        guard let data = try await data(from: url, in: crossrefSession),
               let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let works = (root["message"] as? [String: Any])?["items"] as? [[String: Any]] else { return nil }
         let title = PaperMetadata.titleKey(preprint.title)
@@ -71,9 +97,14 @@ public enum MetadataLookup {
                     online = preprint
                     // 출판본: arXiv에 적힌 DOI가 있으면 그것으로, 없으면 제목과 첫 저자로 CrossRef에서 찾는다.
                     if options.usePublishedVersion {
-                        let version = if let published { try? await crossref(doi: published) }
-                                      else { try? await publishedVersion(of: preprint) }
-                        if let version { online = version.merged(with: preprint, preferOther: false) }
+                        do {
+                            let version = if let published { try await crossref(doi: published) }
+                                          else { try await publishedVersion(of: preprint) }
+                            if let version { online = version.merged(with: preprint, preferOther: false) }
+                        } catch {
+                            warnings.append("Could not check for a published version, so the arXiv details were used. "
+                                            + "CrossRef lookup failed: \(error.localizedDescription)")
+                        }
                     }
                 } else {
                     warnings.append("arXiv has no paper \(id).")
