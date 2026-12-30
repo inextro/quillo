@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.7.6
+
+- Fixed: When CrossRef is slow, Quillo waits longer for it, so papers saved from arXiv are less likely to miss their
+  published conference or journal version.
+- Changed: If Quillo cannot check for a published version, the Chrome popup and Add by Identifier now tell you.
+- Fixed: When arXiv or CrossRef limits requests or has an error, Quillo no longer says that the paper does not exist.
+- Changed: Add by Identifier stays open while it looks papers up. If you close it, the result appears the next time
+  you open it.
+
 ## 1.7.5
 
 - Changed: New papers always go into a collection. When you are not viewing one, papers saved from Chrome or added by
