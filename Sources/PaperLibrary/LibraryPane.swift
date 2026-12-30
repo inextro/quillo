@@ -81,6 +81,7 @@ final class LibraryPane: Pane, NSToolbarDelegate, NSSearchFieldDelegate, NSMenuI
         }
         adder.onAdded = { [weak self] ids in self?.libraryView.select(itemIDs: ids) }
         adder.close = { [weak self] in self?.addPopover.performClose(nil) }
+        adder.onAddingChanged = { [weak self] in self?.addPopover.behavior = $0 ? .applicationDefined : .transient }
         addPopover.contentViewController = adder
         addPopover.behavior = .transient
 

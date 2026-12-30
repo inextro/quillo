@@ -9,12 +9,17 @@ final class AddByIdentifierController: NSViewController, NSTextFieldDelegate {
     /// 다 넣은 뒤 표에서 고를 항목들.
     var onAdded: (Set<Int64>) -> Void = { _ in }
     var close: () -> Void = {}
+    /// 조회를 시작하고 마칠 때. 조회하는 동안에는 다른 곳을 클릭해도 창이 닫히지 않게 한다.
+    var onAddingChanged: (Bool) -> Void = { _ in }
 
     private let field = NSTextField()
     private let addButton = NSButton(title: "Add", target: nil, action: nil)
     private let spinner = NSProgressIndicator()
     private let message = NSTextField(wrappingLabelWithString: "")
     private var isAdding = false
+    private var isOpen = false
+    /// 창이 닫힌 사이에 끝나서 아직 못 본 결과가 있다. 다음에 열 때 보인다.
+    private var hasUnread = false
 
     override func loadView() {
         let title = NSTextField(labelWithString: "Add papers by DOI or arXiv ID")
@@ -60,8 +65,15 @@ final class AddByIdentifierController: NSViewController, NSTextFieldDelegate {
 
     override func viewWillAppear() {
         super.viewWillAppear()
-        if !isAdding { show("") }
+        isOpen = true
+        if !isAdding, !hasUnread { show("") }
+        hasUnread = false
         view.window?.makeFirstResponder(field)
+    }
+
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        isOpen = false
     }
 
     @objc private func add(_ sender: Any?) {
@@ -101,15 +113,16 @@ final class AddByIdentifierController: NSViewController, NSTextFieldDelegate {
             if !outcomes.isEmpty { summary.append(AddOutcome.summary(outcomes, collection: collection.flatMap(name), name: name)) }
             let fallbackName = outcomes.contains(.added) ? fallback.flatMap(name) : nil
             if let fallbackName { summary.append("New papers go to “\(fallbackName)”, the last collection you viewed.") }
-            if !failed.isEmpty { summary.append("Not found: " + failed.joined(separator: ", ")) }
+            if !failed.isEmpty { summary.append("Not added: " + failed.joined(separator: ", ")) }
             setAdding(false)
             onAdded(added)
             if failed.isEmpty {
                 field.stringValue = ""
                 show(([summary.joined(separator: " ")] + notes).joined(separator: "\n"))
                 // 새로 넣기만 했으면 닫는다. 이미 있던 논문이 있거나 보고 있지 않은 컬렉션에 넣었거나 조회에 실패한 것이 있으면 남겨 둔다.
-                if fallbackName == nil, notes.isEmpty, outcomes.allSatisfy({ $0 == .added }) { close() }
+                if fallbackName == nil, notes.isEmpty, outcomes.allSatisfy({ $0 == .added }) { close() } else { hasUnread = !isOpen }
             } else {
+                hasUnread = !isOpen
                 // 못 찾은 것만 입력창에 남겨 고쳐 다시 넣을 수 있게 한다.
                 field.stringValue = failed.joined(separator: " ")
                 show((summary + notes + lines).joined(separator: "\n"))
@@ -119,6 +132,7 @@ final class AddByIdentifierController: NSViewController, NSTextFieldDelegate {
 
     private func setAdding(_ adding: Bool) {
         isAdding = adding
+        onAddingChanged(adding)
         field.isEnabled = !adding
         addButton.isEnabled = !adding
         spinner.isHidden = !adding
